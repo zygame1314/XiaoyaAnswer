@@ -41,13 +41,13 @@
 ## 🤔 获取帮助
 
 - 邮箱：[zygame1314@gmail.com](mailto:zygame1314@gmail.com)
-- 主页：[zygame1314.site](https://blog.zygame1314.site)
+- 主页：[zygame1314.com](https://blog.zygame1314.com)
 - 脚本页面：[脚本猫](https://scriptcat.org/zh-CN/script-show-page/2773)
 - Github：[XiaoyaAnswerHelper](https://github.com/zygame1314/XiaoyaAnswer)
 
 ### 🔑 激活码获取
 
-本工具需要激活码解锁完整功能，请访问[作者主页](https://blog.zygame1314.site)获取。
+本工具需要激活码解锁完整功能，请访问[作者主页](https://blog.zygame1314.com)获取。
 
 ---
 

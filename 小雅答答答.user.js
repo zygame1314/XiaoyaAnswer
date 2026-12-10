@@ -22,7 +22,7 @@
 // @require      https://cdn.jsdmirror.com/npm/crypto-js@4.2.0/hmac-sha1.js
 // @require      https://cdn.jsdmirror.com/npm/dom-to-image-more@3.2.0/dist/dom-to-image-more.min.js
 // @require      https://cdn.jsdmirror.com/npm/katex@0.16.9/dist/contrib/auto-render.min.js
-// @homepageURL  https://xiaoya.zygame1314.site
+// @homepageURL  https://xiaoya.zygame1314.com
 // ==/UserScript==
 
 (function () {
@@ -736,7 +736,7 @@
     `.trim()
     };
     const SCRIPT_CONFIG = {
-        priorityApiBaseUrl: 'https://xiaoya-get-api.zygame1314.site',
+        priorityApiBaseUrl: 'https://xiaoya-get-api.zygame1314.com',
         backupApiBaseUrls: [
             'https://xiaoya-get-api.zygame1314-666.top'
         ],
@@ -2800,7 +2800,7 @@
         accountWarning.textContent = '⚠️ 激活码会绑定当前页面显示的小雅账号。请勿切换账号或在多个账号间混用，否则可能触发后端封号。';
         accountWarning.style.cssText = 'margin:10px 0 0 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;line-height:1.6;text-align:left;';
         const infoMessage = document.createElement('p');
-        infoMessage.innerHTML = '关于激活码获取，请移步<a href="https://blog.zygame1314.site" target="_blank" style="color: #4CAF50; text-decoration: none;">我的主页</a>或者直接访问<a href="https://ifdian.net/a/zygame1314" target="_blank" style="color: #4CAF50; text-decoration: none;">爱发电</a>';
+        infoMessage.innerHTML = '关于激活码获取，请移步<a href="https://blog.zygame1314.com" target="_blank" style="color: #4CAF50; text-decoration: none;">我的主页</a>或者直接访问<a href="https://ifdian.net/a/zygame1314" target="_blank" style="color: #4CAF50; text-decoration: none;">爱发电</a>';
         infoMessage.style.color = '#666';
         infoMessage.style.fontSize = '14px';
         infoMessage.style.margin = '10px 0 0 0';
@@ -5726,7 +5726,7 @@
                 </div>
                 <div style="font-size: 13px;">
                      <a href="mailto:zygame1314@gmail.com" style="color: #4e4376; margin-right: 15px; text-decoration: none;">📧 发送邮件</a>
-                     <a href="https://blog.zygame1314.site" target="_blank" style="color: #4e4376; text-decoration: none;">🌐 个人主页</a>
+                     <a href="https://blog.zygame1314.com" target="_blank" style="color: #4e4376; text-decoration: none;">🌐 个人主页</a>
                 </div>
             </div>
             <p style="margin: 30px 0 0 0; text-align: center; color: #888; font-size: 13px;">别太依赖脚本哦，多动脑才是真本事！😉</p>
@@ -18610,7 +18610,7 @@
     }
     fetchModelsDevApi();
     const updateChecker = {
-        API_URL: 'https://blog.zygame1314.site/check/scripts',
+        API_URL: 'https://blog.zygame1314.com/check/scripts',
         SCRIPT_NAME: '小雅答答答',
         CURRENT_VERSION: GM_info.script.version,
         async check() {
