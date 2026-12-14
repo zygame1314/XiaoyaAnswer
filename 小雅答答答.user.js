@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小雅答答答
 // @license      MIT
-// @version      2.11.0
+// @version      2.11.1
 // @description  小雅平台学习助手 📖，智能整理归纳学习资料 📚，辅助完成练习 💪，并提供便捷的查阅和修改功能 📝！
 // @author       Yi
 // @match        https://*.ai-augmented.com/*
@@ -8825,8 +8825,11 @@
             '4': { text: '填空题', bg: '#f0fdf4', color: '#15803d' },
             '5': { text: '判断题', bg: '#fdf2f8', color: '#9d174d' },
             '6': { text: '简答题', bg: '#fffbeb', color: '#b45309' },
+            '7': { text: '附件题', bg: '#ecfeff', color: '#0e7490' },
+            '8': { text: '投票题', bg: '#fdf4ff', color: '#a21caf' },
             '9': { text: '数组题', bg: '#f3f4f6', color: '#475569' },
             '10': { text: '编程题', bg: '#1f2937', color: '#e5e7eb' },
+            '11': { text: '量表题', bg: '#eff6ff', color: '#1d4ed8' },
             '12': { text: '排序题', bg: '#f5f3ff', color: '#6d28d9' },
             '13': { text: '匹配题', bg: '#fefce8', color: '#a16207' },
             'default': { text: '未知', bg: '#f1f5f9', color: '#475569' }
@@ -20289,7 +20292,7 @@
         async check() {
             console.log(`[更新检查] 当前版本: ${this.CURRENT_VERSION}，正在请求版本列表...`);
             try {
-                const response = await fetch(this.API_URL);
+                const response = await fetch(this.API_URL, { cache: 'no-store' });
                 if (!response.ok) {
                     console.error('[更新检查] 请求版本API失败:', response.statusText);
                     return;
