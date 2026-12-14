@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小雅答答答
 // @license      MIT
-// @version      2.10.17.2
+// @version      2.11.0
 // @description  小雅平台学习助手 📖，智能整理归纳学习资料 📚，辅助完成练习 💪，并提供便捷的查阅和修改功能 📝！
 // @author       Yi
 // @match        https://*.ai-augmented.com/*
@@ -41,6 +41,27 @@
     const PLATFORM_TOKEN_CACHE_TTL = 30 * 60 * 1000;
     const PLATFORM_COURSE_ACCESS_CACHE = new Map();
     const PLATFORM_COURSE_ACCESS_TTL = 10 * 60 * 1000;
+    const SUPPORTED_CONTRIBUTION_TYPES = [1, 2, 4, 5, 6, 10, 12, 13];
+    function isQuestionSupported(question) {
+        if (!question) return false;
+        if (SUPPORTED_CONTRIBUTION_TYPES.includes(question.type)) return true;
+        if (question.type === 9 && Array.isArray(question.subQuestions)) {
+            return question.subQuestions.some(subQ => isQuestionSupported(subQ));
+        }
+        return false;
+    }
+    function formatUnsupportedTypeList(questions) {
+        if (!Array.isArray(questions) || questions.length === 0) return '未知题型';
+        const names = Array.from(new Set(questions.map(q => {
+            const code = q?.type;
+            const known = getQuestionType(code);
+            if (known && known !== '未知题型') return known;
+            const apiName = (q?.type_name || q?.question_type || '').trim();
+            if (apiName) return apiName;
+            return code !== undefined && code !== null ? `未知题型(代码 ${code})` : '未知题型';
+        })));
+        return names.join('、') || '未知题型';
+    }
     function normalizeBearerToken(raw) {
         if (typeof raw !== 'string') return null;
         let token = raw.trim();
@@ -492,16 +513,17 @@
                             let capturedToken = null;
                             let capturedAccess = null;
                             let capturedGroup = null;
+                            let pageFetchUrlStr = '';
                             try {
-                                const urlStr = typeof input === 'string'
+                                pageFetchUrlStr = typeof input === 'string'
                                     ? input
                                     : (input && typeof input.url === 'string' ? input.url : String(input));
-                                rememberPageContext(urlStr);
-                                const urlObj = new URL(urlStr, window.location.origin);
+                                rememberPageContext(pageFetchUrlStr);
+                                const urlObj = new URL(pageFetchUrlStr, window.location.origin);
                                 if (urlObj.origin === window.location.origin && urlObj.pathname.startsWith('/api/')) {
                                     capturedToken = extractBearerTokenFromFetchArgs(input, init);
                                     capturedAccess = extractHeaderFromFetchArgs(input, init, 'x-course-access');
-                                    if (capturedAccess) capturedGroup = extractGroupIdHintFromUrl(urlStr);
+                                    if (capturedAccess) capturedGroup = extractGroupIdHintFromUrl(pageFetchUrlStr);
                                 }
                             } catch (e) {
                             }
@@ -1551,45 +1573,47 @@
                 user-select: none;
             }
             .xiaoya-main-ball {
-                width: 60px;
-                height: 60px;
+                width: 58px;
+                height: 58px;
                 border-radius: 50%;
                 background: linear-gradient(145deg, #6366F1, #4F46E5);
-                box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+                box-shadow: 0 6px 18px rgba(79, 70, 229, 0.32);
                 cursor: move;
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 color: white;
                 font-size: 24px;
-                transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1), box-shadow 0.3s;
+                transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease, background 0.28s ease;
             }
             .xiaoya-main-ball:not(.menu-open):hover {
-                transform: scale(1.1);
-                box-shadow: 0 6px 16px rgba(99, 102, 241, 0.4);
+                transform: translateY(-2px) scale(1.07);
+                box-shadow: 0 10px 24px rgba(79, 70, 229, 0.42);
             }
             .xiaoya-main-ball.menu-open {
-                transform: rotate(90deg) scale(0.9);
+                transform: rotate(45deg) scale(0.94);
+                box-shadow: 0 0 0 5px rgba(99, 102, 241, 0.18), 0 6px 16px rgba(79, 70, 229, 0.3);
             }
             .xiaoya-menu-panel {
                 position: absolute;
-                top: 80px;
-                left: -15px;
-                width: 300px;
-                background: var(--menu-bg);
-                backdrop-filter: blur(12px) saturate(180%);
-                -webkit-backdrop-filter: blur(12px) saturate(180%);
-                border-radius: 16px;
-                box-shadow: var(--menu-shadow);
-                border: 1px solid var(--menu-border);
+                top: 72px;
+                left: -12px;
+                width: 318px;
+                background: rgba(255, 255, 255, 0.94);
+                backdrop-filter: blur(16px) saturate(180%);
+                -webkit-backdrop-filter: blur(16px) saturate(180%);
+                border-radius: 18px;
+                box-shadow: 0 18px 42px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+                border: 1px solid rgba(226, 232, 240, 0.9);
                 transform-origin: top left;
-                transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1), opacity 0.3s;
+                transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
                 opacity: 0;
-                transform: scale(0.9) translateY(-10px);
+                transform: scale(0.94) translateY(-8px);
                 pointer-events: none;
                 display: flex;
                 flex-direction: column;
-                max-height: 70vh;
+                max-height: 76vh;
+                will-change: transform, opacity;
             }
             .xiaoya-menu-panel.visible {
                 opacity: 1;
@@ -1597,23 +1621,28 @@
                 pointer-events: auto;
             }
             .xiaoya-menu-header {
-                padding: 12px 16px;
-                border-bottom: 1px solid var(--separator-color);
+                padding: 13px 16px;
+                border-bottom: 1px solid rgba(226, 232, 240, 0.8);
                 cursor: move;
                 display: flex;
                 justify-content: space-between;
                 align-items: center;
+                background: linear-gradient(180deg, rgba(248, 250, 252, 0.9) 0%, rgba(255, 255, 255, 0.5) 100%);
+                border-radius: 18px 18px 0 0;
             }
             .xiaoya-menu-header h3 {
                 margin: 0;
-                font-size: 16px;
-                font-weight: 600;
-                color: var(--text-color);
+                font-size: 15.5px;
+                font-weight: 700;
+                color: #1e293b;
+                letter-spacing: -0.2px;
             }
             .xiaoya-menu-body {
-                padding: 12px;
+                padding: 10px 12px 12px;
                 overflow-y: auto;
                 flex-grow: 1;
+                scrollbar-width: thin;
+                scrollbar-color: #cbd5e1 transparent;
             }
             .xiaoya-menu-body::-webkit-scrollbar { width: 5px; }
             .xiaoya-menu-body::-webkit-scrollbar-track { background: transparent; }
@@ -1622,51 +1651,118 @@
                 display: flex;
                 align-items: center;
                 width: 100%;
-                padding: 10px 12px;
-                border: none;
+                padding: 9px 11px;
+                margin-bottom: 3px;
+                border: 1px solid transparent;
                 background: none;
                 text-align: left;
-                border-radius: 8px;
+                border-radius: 10px;
                 cursor: pointer;
-                transition: background-color 0.2s, color 0.2s;
-                font-size: 14px;
+                transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+                font-size: 13.5px;
                 color: var(--text-color-secondary);
+                box-sizing: border-box;
             }
             .xiaoya-menu-button:hover, .xiaoya-menu-toggle:hover {
-                background-color: var(--button-hover-bg);
+                background-color: rgba(99, 102, 241, 0.06);
                 color: var(--primary-color);
+                transform: translateX(2px);
+            }
+            .xiaoya-menu-button:active {
+                transform: translateX(1px) scale(0.985);
             }
             .xiaoya-menu-icon {
-                font-size: 18px;
-                width: 28px;
+                font-size: 17px;
+                width: 26px;
                 text-align: center;
-                margin-right: 12px;
+                margin-right: 10px;
+                flex-shrink: 0;
+            }
+            .xiaoya-menu-text-wrap {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+                flex: 1;
+            }
+            .xiaoya-menu-title {
+                font-size: 13.5px;
+                line-height: 1.35;
+                font-weight: 600;
+            }
+            .xiaoya-menu-subtitle {
+                font-size: 11px;
+                color: #64748b;
+                line-height: 1.35;
+                margin-top: 2px;
+                font-weight: 400;
+            }
+            .xiaoya-menu-section-title {
+                font-size: 11px;
+                font-weight: 700;
+                color: #6366f1;
+                letter-spacing: 0.4px;
+                padding: 4px 8px 5px;
+                margin-top: 2px;
+            }
+            @keyframes xiaoyaBubbleIn {
+                from { opacity: 0; transform: translateX(-8px) scale(0.96); }
+                to { opacity: 1; transform: translateX(0) scale(1); }
+            }
+            .xiaoya-onboarding-bubble {
+                position: absolute;
+                top: 2px;
+                left: 70px;
+                width: 254px;
+                background: rgba(255, 255, 255, 0.98);
+                backdrop-filter: blur(10px);
+                border: 1px solid #c7d2fe;
+                border-radius: 14px;
+                padding: 12px 14px;
+                box-shadow: 0 14px 32px rgba(79, 70, 229, 0.2);
+                z-index: 10000;
+                font-size: 12.5px;
+                line-height: 1.5;
+                color: #1f2937;
+                animation: xiaoyaBubbleIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+            }
+            .xiaoya-onboarding-bubble::before {
+                content: '';
+                position: absolute;
+                left: -7px;
+                top: 20px;
+                width: 12px;
+                height: 12px;
+                background: #ffffff;
+                border-left: 1px solid #c7d2fe;
+                border-bottom: 1px solid #c7d2fe;
+                transform: rotate(45deg);
             }
             .xiaoya-menu-separator {
                 border: none;
-                border-top: 1px solid var(--separator-color);
-                margin: 8px 0;
+                border-top: 1px solid rgba(226, 232, 240, 0.8);
+                margin: 7px 4px;
             }
             .xiaoya-menu-toggle-switch {
                 margin-left: auto;
-                width: 42px;
-                height: 24px;
-                background-color: #e5e7eb;
-                border-radius: 12px;
+                width: 40px;
+                height: 22px;
+                background-color: #e2e8f0;
+                border-radius: 11px;
                 position: relative;
-                transition: background-color 0.3s;
+                transition: background-color 0.25s ease;
+                flex-shrink: 0;
             }
             .xiaoya-menu-toggle-switch::before {
                 content: '';
                 position: absolute;
                 top: 2px;
                 left: 2px;
-                width: 20px;
-                height: 20px;
+                width: 18px;
+                height: 18px;
                 background-color: white;
                 border-radius: 50%;
-                transition: transform 0.3s cubic-bezier(0.19, 1, 0.22, 1);
-                box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+                transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+                box-shadow: 0 1px 3px rgba(0,0,0,0.14);
             }
             .xiaoya-menu-toggle input:checked + .xiaoya-menu-toggle-switch {
                 background-color: var(--primary-color);
@@ -1676,12 +1772,14 @@
             }
             .xiaoya-menu-toggle input { display: none; }
             .xiaoya-menu-button.special-action {
-                background: linear-gradient(135deg, rgba(79, 70, 229, 0.1) 0%, rgba(139, 92, 246, 0.1) 100%);
-                color: var(--primary-color);
-                font-weight: 500;
+                background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(139, 92, 246, 0.06) 100%);
+                border-color: rgba(99, 102, 241, 0.14);
+                color: #4338ca;
             }
             .xiaoya-menu-button.special-action:hover {
-                background: linear-gradient(135deg, rgba(79, 70, 229, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%);
+                background: linear-gradient(135deg, rgba(99, 102, 241, 0.14) 0%, rgba(139, 92, 246, 0.1) 100%);
+                border-color: rgba(99, 102, 241, 0.28);
+                box-shadow: 0 3px 10px rgba(99, 102, 241, 0.1);
             }
         `;
         document.head.appendChild(style);
@@ -1705,42 +1803,51 @@
         container.appendChild(panel);
         document.body.appendChild(container);
         ContributionProgressUI.init(container);
+
         const buttonsConfig = [
+            { type: 'section', text: '按顺序做题（3 步搞定）' },
             {
                 id: 'get-answers',
                 icon: '🕷️',
-                text: '获取答案 / 激活',
+                text: '① 获取题目与题库答案',
+                subtitle: '打开作业页后第一步先点我',
                 onClick: () => getAndStoreAnswers(),
                 type: 'button',
                 special: true
             },
             {
-                id: 'get-submitted',
-                icon: '📜',
-                text: '获取已提交作业',
-                onClick: () => getSubmittedAnswers(),
-                type: 'button'
-            },
-            {
-                id: 'fill-answers',
-                icon: '✍️',
-                text: '填写答案',
-                onClick: () => fillAnswers(),
-                type: 'button',
-                special: true
-            },
-            {
                 id: 'view-edit',
-                icon: '🖋️',
-                text: '查看 / 编辑答案',
+                icon: '🤖',
+                text: '② 查看 / AI 答题 / 改答案',
+                subtitle: '题库没答案？进这里点 AI 批量答题',
                 onClick: () => showAnswerEditor(),
                 type: 'button',
                 special: true
             },
             {
+                id: 'fill-answers',
+                icon: '✍️',
+                text: '③ 一键填回作业页面',
+                subtitle: '把答案自动填入网页，填完记得提交',
+                onClick: () => fillAnswers(),
+                type: 'button',
+                special: true
+            },
+            { type: 'separator' },
+            { type: 'section', text: '常用辅助与导出' },
+            {
+                id: 'get-submitted',
+                icon: '📜',
+                text: '获取已提交作业',
+                subtitle: '查看/保存已经交卷的作业和解析',
+                onClick: () => getSubmittedAnswers(),
+                type: 'button'
+            },
+            {
                 id: 'export-hw',
                 icon: '📄',
                 text: '导出作业为 Word',
+                subtitle: '未获取本页时会自动提示获取',
                 onClick: () => exportHomework(),
                 type: 'button'
             },
@@ -1748,14 +1855,17 @@
                 id: 'export-hw-md',
                 icon: 'Ⓜ️',
                 text: '导出作业为 Markdown',
+                subtitle: '未获取本页时会自动提示获取',
                 onClick: () => exportHomeworkMarkdown(),
                 type: 'button'
             },
             { type: 'separator' },
+            { type: 'section', text: '自动化开关' },
             {
                 id: 'auto-fetch',
                 icon: { enabled: '🔄', disabled: '⭕' },
                 text: '自动获取答案',
+                subtitle: '进作业页自动执行第 ① 步',
                 state: () => autoFetchEnabled,
                 onClick: (el, iconEl) => {
                     autoFetchEnabled = !autoFetchEnabled;
@@ -1769,6 +1879,7 @@
                 id: 'auto-fill',
                 icon: { enabled: '🔄', disabled: '⭕' },
                 text: '自动填写答案',
+                subtitle: '获取完自动执行第 ③ 步填表',
                 state: () => autoFillEnabled,
                 onClick: (el, iconEl) => {
                     autoFillEnabled = !autoFillEnabled;
@@ -1779,11 +1890,22 @@
                 type: 'toggle'
             },
             { type: 'separator' },
+            { type: 'section', text: 'AI 与教程' },
             {
                 id: 'ai-settings',
                 icon: '⚙️',
                 text: 'AI 设置',
+                subtitle: '默认小雅 AI 免配置；想更准点这里',
                 onClick: () => showAISettingsPanel(),
+                type: 'button',
+                special: true
+            },
+            {
+                id: 'show-guide',
+                icon: '🧭',
+                text: '新手教程 / 怎么用',
+                subtitle: '30 秒看懂完整流程与常见问题',
+                onClick: () => showTutorial(),
                 type: 'button',
                 special: true
             },
@@ -1794,15 +1916,8 @@
                 onClick: () => checkUsage(),
                 type: 'button'
             },
-            {
-                id: 'show-guide',
-                icon: '🧭',
-                text: '使用指南',
-                onClick: () => showTutorial(),
-                type: 'button',
-                special: true
-            },
             { type: 'separator' },
+            { type: 'section', text: '共享题库互助' },
             {
                 id: 'contribute-current',
                 icon: '💝',
@@ -1871,13 +1986,23 @@
                 body.appendChild(document.createElement('hr')).className = 'xiaoya-menu-separator';
                 return;
             }
+            if (config.type === 'section') {
+                const sec = document.createElement('div');
+                sec.className = 'xiaoya-menu-section-title';
+                sec.textContent = config.text;
+                body.appendChild(sec);
+                return;
+            }
             if (config.type === 'button') {
                 const button = document.createElement('button');
                 button.className = 'xiaoya-menu-button';
                 if (config.special) button.classList.add('special-action');
                 button.innerHTML = `
                     <span class="xiaoya-menu-icon">${config.icon}</span>
-                    <span>${config.text}</span>
+                    <div class="xiaoya-menu-text-wrap">
+                        <span class="xiaoya-menu-title">${config.text}</span>
+                        ${config.subtitle ? `<span class="xiaoya-menu-subtitle">${config.subtitle}</span>` : ''}
+                    </div>
                 `;
                 button.onclick = config.onClick;
                 body.appendChild(button);
@@ -1887,7 +2012,10 @@
                 const isEnabled = config.state();
                 label.innerHTML = `
                     <span class="xiaoya-menu-icon">${isEnabled ? config.icon.enabled : config.icon.disabled}</span>
-                    <span>${config.text}</span>
+                    <div class="xiaoya-menu-text-wrap">
+                        <span class="xiaoya-menu-title">${config.text}</span>
+                        ${config.subtitle ? `<span class="xiaoya-menu-subtitle">${config.subtitle}</span>` : ''}
+                    </div>
                     <input type="checkbox" ${isEnabled ? 'checked' : ''}>
                     <div class="xiaoya-menu-toggle-switch"></div>
                 `;
@@ -1899,8 +2027,46 @@
                 body.appendChild(label);
             }
         });
+
+        // 仅对全新用户显示一次轻量引导气泡，老用户静默跳过
+        let onboardingBubble = null;
+        const dismissOnboarding = () => {
+            localStorage.setItem('xiaoya_onboarding_seen', '1');
+            if (onboardingBubble && onboardingBubble.parentNode) {
+                onboardingBubble.remove();
+                onboardingBubble = null;
+            }
+        };
+        if (!localStorage.getItem('xiaoya_onboarding_seen')) {
+            if (localStorage.getItem('aiConfig') || localStorage.getItem('answerData')) {
+                localStorage.setItem('xiaoya_onboarding_seen', '1');
+            } else {
+                onboardingBubble = document.createElement('div');
+                onboardingBubble.className = 'xiaoya-onboarding-bubble';
+                onboardingBubble.innerHTML = `
+                    <div style="font-weight:700; color:#4338ca; margin-bottom:4px;">👋 第一次用小雅答答答？</div>
+                    <div style="color:#4b5563;">点左边紫色圆球，进作业页后按 <b>① 获取 → ② AI/改答案 → ③ 填写</b> 3 步就行！</div>
+                    <div style="display:flex; gap:8px; margin-top:10px;">
+                        <button type="button" class="onboarding-guide-btn" style="flex:1; padding:6px 8px; border:none; border-radius:8px; background:#4f46e5; color:#fff; font-size:12px; font-weight:600; cursor:pointer;">看 30 秒教程</button>
+                        <button type="button" class="onboarding-close-btn" style="padding:6px 10px; border:1px solid #d1d5db; border-radius:8px; background:#f9fafb; color:#4b5563; font-size:12px; cursor:pointer;">知道了</button>
+                    </div>
+                `;
+                onboardingBubble.querySelector('.onboarding-guide-btn').onclick = (e) => {
+                    e.stopPropagation();
+                    dismissOnboarding();
+                    showTutorial();
+                };
+                onboardingBubble.querySelector('.onboarding-close-btn').onclick = (e) => {
+                    e.stopPropagation();
+                    dismissOnboarding();
+                };
+                container.appendChild(onboardingBubble);
+            }
+        }
+
         let isPanelVisible = false;
         function togglePanel() {
+            dismissOnboarding();
             isPanelVisible = !isPanelVisible;
             panel.classList.toggle('visible', isPanelVisible);
             mainBall.classList.toggle('menu-open', isPanelVisible);
@@ -2166,95 +2332,219 @@
                 border-color: #c7d2fe;
                 background-color: #eef2ff;
             }
+            .ai-thinking-process {
+                width: 100%;
+                box-sizing: border-box;
+            }
             .ai-thinking-process details {
-                border: none !important;
-                background: none !important;
+                width: 100%;
+                box-sizing: border-box;
+                border: 1px solid #e5e7eb;
+                border-radius: 10px;
+                background: #f9fafb;
+                overflow: hidden;
             }
             .ai-thinking-process summary {
-                padding: 8px 0px !important;
+                padding: 10px 14px;
+                cursor: pointer;
+                font-weight: 600;
+                color: #4b5569;
+                font-size: 13px;
+                list-style: none;
+                display: flex;
+                align-items: center;
+                user-select: none;
+            }
+            .ai-thinking-process summary::-webkit-details-marker {
+                display: none;
             }
             .ai-thinking-process .timeline-container {
-                padding: 10px 10px;
-                max-height: 300px;
+                width: 100%;
+                box-sizing: border-box;
+                padding: 12px 14px;
+                max-height: 520px;
                 overflow-y: auto;
                 scrollbar-width: thin;
+                border-top: 1px solid #e5e7eb;
             }
             .ai-thinking-process .timeline-container::-webkit-scrollbar { width: 5px; }
             .ai-thinking-process .timeline-container::-webkit-scrollbar-track { background: transparent; }
             .ai-thinking-process .timeline-container::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
             .ai-thinking-process .timeline-step {
                 position: relative;
-                padding-left: 30px;
-                padding-bottom: 20px;
+                padding-left: 28px;
+                padding-bottom: 18px;
             }
             .ai-thinking-process .timeline-step:last-child {
-                padding-bottom: 5px;
+                padding-bottom: 6px;
             }
-            .ai-thinking-process .timeline-step.completed::before {
+            .ai-thinking-process .timeline-step::before {
                 content: '';
                 position: absolute;
                 left: 7px;
-                top: 8px;
+                top: 16px;
+                bottom: 0;
                 width: 2px;
-                height: 100%;
-                background-color: #6366f1;
+                background-color: #e5e7eb;
                 z-index: 1;
                 transition: background-color 0.3s ease;
+            }
+            .ai-thinking-process .timeline-step:not(:only-child):last-child::before {
+                display: none;
+            }
+            .ai-thinking-process .timeline-step:only-child::before {
+                bottom: 4px;
+            }
+            .ai-thinking-process .timeline-step.completed::before {
+                background-color: #6366f1;
+            }
+            .ai-thinking-process .timeline-step.active::before {
+                background-color: #c7d2fe;
             }
             .ai-thinking-process .timeline-marker {
                 position: absolute;
                 left: 0;
-                top: 0;
+                top: 2px;
                 width: 16px;
                 height: 16px;
                 border-radius: 50%;
                 background-color: #e5e7eb;
                 border: 3px solid #f9fafb;
+                box-sizing: border-box;
                 transition: all 0.3s ease;
-                z-index: 1;
+                z-index: 2;
             }
-            .ai-thinking-process .timeline-content h4 {
-                margin: 0 0 5px 0;
+            .ai-thinking-process .timeline-content {
+                min-width: 0;
+            }
+            .ai-thinking-process .timeline-content > h4 {
+                margin: 0 0 6px 0;
                 font-size: 14px;
                 font-weight: 600;
                 color: #4b5569;
                 transition: color 0.3s ease;
             }
-            .ai-thinking-process .timeline-content p {
+            .ai-thinking-process .timeline-content .timeline-step-body {
                 margin: 0;
                 font-size: 13px;
-                color: #6b7280;
-                line-height: 1.6;
-                transition: all 0.3s ease;
-                max-height: 0;
-                opacity: 0.5;
+                color: #4b5569;
+                line-height: 1.65;
+                transition: opacity 0.3s ease, color 0.3s ease;
+                word-break: break-word;
+                overflow-wrap: anywhere;
+            }
+            .ai-thinking-process .timeline-content .timeline-step-body p {
+                margin: 6px 0;
+            }
+            .ai-thinking-process .timeline-content .timeline-step-body > *:first-child {
+                margin-top: 0;
+            }
+            .ai-thinking-process .timeline-content .timeline-step-body > *:last-child {
+                margin-bottom: 0;
             }
             .ai-thinking-process .timeline-content ul,
             .ai-thinking-process .timeline-content ol {
                 padding-left: 20px;
-                margin: 8px 0;
+                margin: 6px 0;
+                list-style-position: outside;
+            }
+            .ai-thinking-process .timeline-content ul {
+                list-style-type: disc;
+            }
+            .ai-thinking-process .timeline-content ol {
+                list-style-type: decimal;
             }
             .ai-thinking-process .timeline-content li {
-                margin-bottom: 4px;
+                margin: 3px 0;
             }
-            .ai-thinking-process .timeline-content h2,
-            .ai-thinking-process .timeline-content h3,
-            .ai-thinking-process .timeline-content h4 {
-                margin: 12px 0 6px 0;
+            .ai-thinking-process .timeline-content li > p {
+                margin: 2px 0;
+            }
+            .ai-thinking-process .timeline-content .timeline-step-body h2,
+            .ai-thinking-process .timeline-content .timeline-step-body h3,
+            .ai-thinking-process .timeline-content .timeline-step-body h4,
+            .ai-thinking-process .timeline-content .timeline-step-body h5 {
+                margin: 10px 0 6px 0;
                 color: #1f2937;
                 font-weight: 600;
+                line-height: 1.4;
             }
+            .ai-thinking-process .timeline-content .timeline-step-body h2 { font-size: 15px; }
+            .ai-thinking-process .timeline-content .timeline-step-body h3 { font-size: 14px; }
+            .ai-thinking-process .timeline-content .timeline-step-body h4 { font-size: 13.5px; }
+            .ai-thinking-process .timeline-content .timeline-step-body h5 { font-size: 13px; }
             .ai-thinking-process .timeline-content strong {
                 font-weight: 600;
-                color: #374151;
+                color: #1f2937;
+            }
+            .ai-thinking-process .timeline-content em {
+                font-style: italic;
+            }
+            .ai-thinking-process .timeline-content code {
+                background: #eef2ff;
+                color: #4338ca;
+                padding: 1px 5px;
+                border-radius: 4px;
+                font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+                font-size: 12px;
+            }
+            .ai-thinking-process .timeline-content pre {
+                background: #1e293b;
+                color: #e2e8f0;
+                padding: 10px 12px;
+                border-radius: 6px;
+                overflow-x: auto;
+                margin: 8px 0;
+                font-size: 12px;
+                line-height: 1.5;
+            }
+            .ai-thinking-process .timeline-content pre code {
+                background: transparent;
+                color: inherit;
+                padding: 0;
+                border-radius: 0;
+                font-size: inherit;
+            }
+            .ai-thinking-process .timeline-content blockquote {
+                border-left: 3px solid #a5b4fc;
+                padding: 4px 10px;
+                margin: 6px 0;
+                color: #64748b;
+                background: #f1f5f9;
+                border-radius: 0 4px 4px 0;
+            }
+            .ai-thinking-process .timeline-content hr {
+                border: none;
+                border-top: 1px solid #e5e7eb;
+                margin: 10px 0;
+            }
+            .ai-thinking-process .timeline-content table {
+                border-collapse: collapse;
+                width: 100%;
+                margin: 8px 0;
+                font-size: 12px;
+            }
+            .ai-thinking-process .timeline-content th,
+            .ai-thinking-process .timeline-content td {
+                border: 1px solid #d1d5db;
+                padding: 5px 8px;
+                text-align: left;
+            }
+            .ai-thinking-process .timeline-content th {
+                background: #f3f4f6;
+                font-weight: 600;
+                color: #1f2937;
+            }
+            .ai-thinking-process .timeline-content a {
+                color: #4f46e5;
+                text-decoration: underline;
             }
             .ai-thinking-process .timeline-step.completed .timeline-marker {
                 background-color: #6366f1;
                 border-color: #eef2ff;
             }
-            .ai-thinking-process .timeline-step.completed .timeline-content p {
-                max-height: 300px;
-                opacity: 0.7;
+            .ai-thinking-process .timeline-step.completed .timeline-content .timeline-step-body {
+                opacity: 0.9;
             }
             .ai-thinking-process .timeline-step.active .timeline-marker {
                 background-color: #4f46e5;
@@ -2262,12 +2552,12 @@
                 border-color: #e0e7ff;
                 animation: ai-thinking-pulse 1.5s infinite;
             }
-            .ai-thinking-process .timeline-step.active .timeline-content h4 {
+            .ai-thinking-process .timeline-step.active .timeline-content > h4 {
                 color: #1f2937;
             }
-            .ai-thinking-process .timeline-step.active .timeline-content p {
-                max-height: 500px;
+            .ai-thinking-process .timeline-step.active .timeline-content .timeline-step-body {
                 opacity: 1;
+                color: #374151;
             }
             @keyframes ai-thinking-pulse {
                 0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.4); }
@@ -2800,7 +3090,7 @@
         accountWarning.textContent = '⚠️ 激活码会绑定当前页面显示的小雅账号。请勿切换账号或在多个账号间混用，否则可能触发后端封号。';
         accountWarning.style.cssText = 'margin:10px 0 0 0;padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;line-height:1.6;text-align:left;';
         const infoMessage = document.createElement('p');
-        infoMessage.innerHTML = '关于激活码获取，请移步<a href="https://blog.zygame1314.com" target="_blank" style="color: #4CAF50; text-decoration: none;">我的主页</a>或者直接访问<a href="https://ifdian.net/a/zygame1314" target="_blank" style="color: #4CAF50; text-decoration: none;">爱发电</a>';
+        infoMessage.innerHTML = '关于激活码获取，请移步<a href="https://blog.zygame1314.com" target="_blank" style="color: #4CAF50; text-decoration: none;">我的主页</a>';
         infoMessage.style.color = '#666';
         infoMessage.style.fontSize = '14px';
         infoMessage.style.margin = '10px 0 0 0';
@@ -3733,18 +4023,21 @@
             showAuthErrorNotification('页面识别', { authReason: 'no_token' });
             return;
         }
-        showNotification(`当前页面未识别为作业/测验页（课程ID: ${context.groupId || '未解析'}，任务ID: ${context.nodeId || '未解析'}）。请在答题页重试，并查看控制台 [页面识别] 日志。`, {
+        showNotification(`当前页面未识别为作业/测验页，请在答题页重试。`, {
             type: 'warning',
-            duration: 10000,
+            duration: 5000,
             keywords: ['作业', '测验'],
             animation: 'scale'
         });
     }
     async function getAnswerRecordId(nodeId, groupId) {
+        localStorage.removeItem('recordUnavailableReason');
         try {
             const status = await checkAssignmentStatus(groupId, nodeId);
             if (status) {
                 if (status.isCompleted) {
+                    const reason = '该作业已提交完成，无法再次填回网页（仅可点 ② 查看、AI 解析或导出）。';
+                    localStorage.setItem('recordUnavailableReason', reason);
                     showNotification(`该作业已完成，将不会获取答题记录，仅可查看答案。`, {
                         type: 'warning',
                         keywords: ['已完成'],
@@ -3754,6 +4047,8 @@
                 }
                 if (status.isExpired) {
                     if (!status.canSubmitAfterExpired) {
+                        const reason = `该作业已于 ${status.endTime.toLocaleString()} 截止且不允许补交，无法填回网页（仅可查看或导出）。`;
+                        localStorage.setItem('recordUnavailableReason', reason);
                         showNotification(`作业已于 ${status.endTime.toLocaleString()} 截止，且不允许补交，仅可查看答案。`, {
                             type: 'warning',
                             keywords: ['截止', '不允许补交'],
@@ -4054,53 +4349,56 @@
             };
             questionsFromResource.forEach(processQuestionForQuery);
             totalQueryableQuestions = questionsToQuery.length;
-            if (totalQueryableQuestions === 0) {
-                throw new Error('试卷中没有支持查询的题目');
+            if (totalQueryableQuestions > 0) {
+                const chunkSize = 30;
+                let allAggregatedAnswers = [];
+                progress.update(10, 100, `分批请求答案 (共 ${totalQueryableQuestions} 题)...`, '%');
+                for (let i = 0; i < questionsToQuery.length; i += chunkSize) {
+                    const chunk = questionsToQuery.slice(i, i + chunkSize);
+                    const currentProgress = 10 + (i / questionsToQuery.length) * 80;
+                    progress.update(currentProgress, 100, `请求第 ${Math.floor(i / chunkSize) + 1} 批答案...`, '%');
+                    const batchResult = await authedFetch('queryAllAnswers', { questionsToQuery: chunk });
+                    if (!batchResult.success || !Array.isArray(batchResult.allAnswers)) {
+                        throw new Error(`获取批次答案失败: ${batchResult.error || '后端返回数据格式不正确'}`);
+                    }
+                    allAggregatedAnswers.push(...batchResult.allAnswers);
+                }
+                progress.update(90, 100, `所有批次请求成功，处理数据...`, '%');
+                const allAnswersMap = new Map();
+                hitCount = 0;
+                allAggregatedAnswers.forEach(item => {
+                    if (!item || !item.result) { console.warn(`获取问题 ${item?.question_id} 答案失败: 无效的返回项`); return; }
+                    const questionData = item.result;
+                    if (questionData && questionData.type) {
+                        hitCount++;
+                        allAnswersMap.set(item.question_id, questionData);
+                    } else {
+                        console.warn(`获取问题 ${item?.question_id} 答案失败:`, questionData.error || '无法识别的数据格式或未找到答案');
+                    }
+                });
+                missCount = totalQueryableQuestions - hitCount;
+                progress.update(95, 100, '正在合并答案...', '%');
+                questionsFromResource.forEach(question => {
+                    const detailedQuestionInfo = allAnswersMap.get(question.id);
+                    if (detailedQuestionInfo) {
+                        mergeAnswerIntoQuestion(question, detailedQuestionInfo);
+                    }
+                    if (question.type === 9 && question.subQuestions) {
+                        question.subQuestions.forEach(subQuestion => {
+                            const detailedSubQuestionInfo = allAnswersMap.get(subQuestion.id);
+                            if (detailedSubQuestionInfo) {
+                                mergeAnswerIntoQuestion(subQuestion, detailedSubQuestionInfo);
+                            }
+                        });
+                    }
+                });
             }
-            const chunkSize = 30;
-            let allAggregatedAnswers = [];
-            progress.update(10, 100, `分批请求答案 (共 ${totalQueryableQuestions} 题)...`, '%');
-            for (let i = 0; i < questionsToQuery.length; i += chunkSize) {
-                const chunk = questionsToQuery.slice(i, i + chunkSize);
-                const currentProgress = 10 + (i / questionsToQuery.length) * 80;
-                progress.update(currentProgress, 100, `请求第 ${Math.floor(i / chunkSize) + 1} 批答案...`, '%');
-                const batchResult = await authedFetch('queryAllAnswers', { questionsToQuery: chunk });
-                if (!batchResult.success || !Array.isArray(batchResult.allAnswers)) {
-                    throw new Error(`获取批次答案失败: ${batchResult.error || '后端返回数据格式不正确'}`);
-                }
-                allAggregatedAnswers.push(...batchResult.allAnswers);
-            }
-            progress.update(90, 100, `所有批次请求成功，处理数据...`, '%');
-            const allAnswersMap = new Map();
-            hitCount = 0;
-            allAggregatedAnswers.forEach(item => {
-                if (!item || !item.result) { console.warn(`获取问题 ${item?.question_id} 答案失败: 无效的返回项`); return; }
-                const questionData = item.result;
-                if (questionData && questionData.type) {
-                    hitCount++;
-                    allAnswersMap.set(item.question_id, questionData);
-                } else {
-                    console.warn(`获取问题 ${item?.question_id} 答案失败:`, questionData.error || '无法识别的数据格式或未找到答案');
-                }
-            });
-            missCount = totalQueryableQuestions - hitCount;
-            progress.update(95, 100, '正在合并答案...', '%');
-            questionsFromResource.forEach(question => {
-                const detailedQuestionInfo = allAnswersMap.get(question.id);
-                if (detailedQuestionInfo) {
-                    mergeAnswerIntoQuestion(question, detailedQuestionInfo);
-                }
-                if (question.type === 9 && question.subQuestions) {
-                    question.subQuestions.forEach(subQuestion => {
-                        const detailedSubQuestionInfo = allAnswersMap.get(subQuestion.id);
-                        if (detailedSubQuestionInfo) {
-                            mergeAnswerIntoQuestion(subQuestion, detailedSubQuestionInfo);
-                        }
-                    });
-                }
-            });
             localStorage.setItem('answerData', JSON.stringify(questionsFromResource));
-            progress.update(100, 100, '所有答案信息获取完成', '!');
+            localStorage.setItem('answerSourceNodeId', String(node_id));
+            localStorage.setItem('answerSourceGroupId', String(group_id));
+            localStorage.setItem('answerSourceType', 'active');
+            localStorage.setItem('answerSourceUrl', window.location.href);
+            progress.update(100, 100, totalQueryableQuestions > 0 ? '所有答案信息获取完成' : '题目检查完成', '!');
             overallSuccess = true;
         } catch (error) {
             console.error('获取或处理答案失败:', error);
@@ -4147,8 +4445,20 @@
                     message = `答案获取成功！共命中 ${hitCount} 道，未命中 ${missCount} 道。`;
                     type = 'success';
                     keywords.push('命中', '未命中');
+                } else if (totalQueryableQuestions === 0) {
+                    const cachedAfter = JSON.parse(localStorage.getItem('answerData') || '[]');
+                    if (Array.isArray(cachedAfter) && cachedAfter.length > 0 && !cachedAfter.some(isQuestionSupported)) {
+                        const unsupportedNames = formatUnsupportedTypeList(cachedAfter);
+                        message = `当前作业共有 ${cachedAfter.length} 道题，但均为暂不支持的题型（${unsupportedNames}），请直接在网页手动完成。`;
+                        keywords.push('不支持');
+                    } else {
+                        message = '当前作业未获取到可查询的题目。';
+                    }
+                    type = 'warning';
                 } else {
-                    message = `答案获取完成，但题库暂无收录 (共查询 ${totalQueryableQuestions} 道题)。`;
+                    message = localStorage.getItem('recordId')
+                        ? `答案获取完成，但题库暂无收录 (共查询 ${totalQueryableQuestions} 道题)。可点「② 查看 / AI 答题」让 AI 作答。`
+                        : `题目获取完成，但题库暂无收录 (共查询 ${totalQueryableQuestions} 道题)。`;
                     type = 'warning';
                     keywords.push('暂无收录');
                 }
@@ -4157,7 +4467,114 @@
         }
         return overallSuccess;
     }
-    const SUPPORTED_CONTRIBUTION_TYPES = [1, 2, 4, 5, 6, 10, 12, 13];
+    async function ensureCurrentTaskDataLoaded(actionLabel, { requireActive = false } = {}) {
+        const url = window.location.href;
+        const curGroupId = getGroupIDFromUrl(url);
+        const curNodeId = getNodeIDFromUrl(url);
+        const onTaskPage = Boolean(curGroupId && curNodeId);
+
+        let parsed = null;
+        try {
+            const raw = localStorage.getItem('answerData');
+            if (raw) parsed = JSON.parse(raw);
+        } catch (e) {
+            parsed = null;
+        }
+        const hasCached = Array.isArray(parsed) && parsed.length > 0;
+        const savedNodeId = localStorage.getItem('answerSourceNodeId');
+        const savedGroupId = localStorage.getItem('answerSourceGroupId');
+        const savedSourceType = localStorage.getItem('answerSourceType');
+        const savedUrl = localStorage.getItem('answerSourceUrl');
+        const savedTitle = localStorage.getItem('assignmentTitle') || '上一份作业';
+
+        const sameById = onTaskPage && Boolean(savedNodeId && savedGroupId)
+            && String(savedNodeId) === String(curNodeId)
+            && String(savedGroupId) === String(curGroupId);
+        const sameByUrl = Boolean(savedUrl && savedUrl === url);
+        const isCurrentTask = hasCached && (sameById || sameByUrl);
+
+        if (onTaskPage && (!hasCached || !isCurrentTask)) {
+            const isStale = hasCached;
+            const ok = await showConfirmNotification(
+                isStale
+                    ? `当前缓存里还是上一份作业《${escapeHtml(savedTitle)}》，不是本页作业。是否先获取当前页面的题目再继续「${actionLabel}」？`
+                    : `尚未获取当前页面的题目数据，无法直接「${actionLabel}」。是否立即获取当前页面题目并继续？`,
+                {
+                    title: isStale ? '检测到作业已切换' : '需要先获取当前页面题目',
+                    confirmText: '🔄 获取本页并继续',
+                    cancelText: isStale && !requireActive ? '仍用旧缓存' : '取消',
+                    animation: 'fadeSlide'
+                }
+            );
+            if (ok) {
+                const fetched = (await getAndStoreAnswers()) === true;
+                if (!fetched) return false;
+                if (requireActive && !localStorage.getItem('recordId')) {
+                    return false;
+                }
+                return true;
+            }
+            if (isStale && !requireActive) {
+                return true;
+            }
+            return false;
+        }
+
+        if (!hasCached) {
+            showNotification(`未找到题目数据：请先进入具体作业页面，获取题目后再「${actionLabel}」。`, {
+                type: 'warning',
+                animation: 'fadeSlide',
+                duration: 5000
+            });
+            return false;
+        }
+
+        if (requireActive) {
+            const recordId = localStorage.getItem('recordId');
+            const groupId = localStorage.getItem('groupId');
+            const paperId = localStorage.getItem('paperId');
+            const unavailableReason = !recordId ? localStorage.getItem('recordUnavailableReason') : '';
+            if (isCurrentTask && savedSourceType !== 'submitted' && unavailableReason) {
+                showNotification(unavailableReason, {
+                    type: 'warning',
+                    keywords: ['已完成', '截止', '查看'],
+                    animation: 'scale'
+                });
+                return false;
+            }
+            if (savedSourceType === 'submitted' || !recordId || !groupId || !paperId) {
+                if (onTaskPage) {
+                    const ok = await showConfirmNotification(
+                        savedSourceType === 'submitted'
+                            ? '当前缓存来自「已提交作业」，不能直接填回当前作业。是否立即获取本页当前作答状态并继续填写？'
+                            : '当前作答上下文不完整，是否重新获取本页题目并继续填写？',
+                        {
+                            title: '需要获取当前作答状态',
+                            confirmText: '🔄 获取本页并填写',
+                            cancelText: '取消',
+                            animation: 'fadeSlide'
+                        }
+                    );
+                    if (ok) {
+                        const fetched = (await getAndStoreAnswers()) === true;
+                        if (!fetched) return false;
+                        if (!localStorage.getItem('recordId')) {
+                            return false;
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+                showNotification('请先在具体的未提交作业页面执行第 ① 步「获取题目与题库答案」。', {
+                    type: 'warning',
+                    animation: 'scale'
+                });
+                return false;
+            }
+        }
+
+        return true;
+    }
     function hasValidAnswer_frontEnd(questionData) {
         if (!questionData || !SUPPORTED_CONTRIBUTION_TYPES.includes(questionData.type)) {
             return false;
@@ -4789,6 +5206,10 @@
                     }
                 });
                 localStorage.setItem('answerData', JSON.stringify(questionsData));
+                localStorage.setItem('answerSourceNodeId', String(node_id));
+                localStorage.setItem('answerSourceGroupId', String(group_id));
+                localStorage.setItem('answerSourceType', 'submitted');
+                localStorage.setItem('answerSourceUrl', window.location.href);
                 progress.hide();
                 showNotification('已提交作业获取成功！', {
                     type: 'success',
@@ -4820,6 +5241,9 @@
         }
     }
     async function fillAnswers() {
+        if (!(await ensureCurrentTaskDataLoaded('填写答案', { requireActive: true }))) {
+            return;
+        }
         let answerData = null;
         try {
             const rawAnswerData = localStorage.getItem('answerData');
@@ -4832,9 +5256,10 @@
         const groupId = localStorage.getItem('groupId');
         const paperId = localStorage.getItem('paperId');
         if (!answerData || !recordId || !groupId || !paperId) {
-            showNotification('缺少必要数据，请先获取答案或检查作业状态。', {
-                type: 'error',
-                keywords: ['数据', '获取', '检查'],
+            const unavailableReason = !recordId ? localStorage.getItem('recordUnavailableReason') : '';
+            showNotification(unavailableReason || '缺少必要数据，请先获取答案或检查作业状态。', {
+                type: unavailableReason ? 'warning' : 'error',
+                keywords: unavailableReason ? ['已完成', '截止', '查看'] : ['数据', '获取', '检查'],
                 animation: 'scale'
             });
             return;
@@ -4886,6 +5311,17 @@
             if (totalQuestions === 0) {
                 progress.hide();
                 showNotification('没有可填写的题目，请先获取答案。', { type: 'warning', keywords: ['答案', '题目'], animation: 'scale' });
+                return;
+            }
+            if (!questionsToFill.some(isQuestionSupported)) {
+                progress.hide();
+                const typeNames = formatUnsupportedTypeList(questionsToFill);
+                showNotification(`本作业均为脚本暂不支持的题型（${typeNames}），无法自动填回网页，请直接在网页手动完成。`, {
+                    type: 'warning',
+                    keywords: ['暂不支持', '手动'],
+                    animation: 'scale',
+                    duration: 7000
+                });
                 return;
             }
             const batchSize = 10;
@@ -5542,31 +5978,17 @@
     }
     addKeyboardShortcuts();
     function showTutorial() {
-        const style = document.createElement('style');
-        style.textContent = `
-            @keyframes modalFadeIn {
-                from { opacity: 0; transform: scale(0.8); }
-                to { opacity: 1; transform: scale(1); }
-            }
-            @keyframes floatAnimation {
-                0% { transform: translateY(0px); }
-                50% { transform: translateY(-10px); }
-                100% { transform: translateY(0px); }
-            }
-            .highlight-text {
-                background: linear-gradient(120deg, rgba(255,223,186,0.6) 0%, rgba(255,223,186,0) 100%);
-                padding: 0 4px;
-            }
-            .feature-icon {
-                display: inline-block;
-                width: 24px;
-                height: 24px;
-                margin-right: 8px;
-                vertical-align: middle;
-                animation: floatAnimation 3s ease-in-out infinite;
-            }
-        `;
-        document.head.appendChild(style);
+        if (!document.getElementById('xiaoya-tutorial-style')) {
+            const style = document.createElement('style');
+            style.id = 'xiaoya-tutorial-style';
+            style.textContent = `
+                @keyframes modalFadeIn {
+                    from { opacity: 0; transform: scale(0.8); }
+                    to { opacity: 1; transform: scale(1); }
+                }
+            `;
+            document.head.appendChild(style);
+        }
         let modalOverlay = document.createElement('div');
         modalOverlay.style.position = 'fixed';
         modalOverlay.style.top = '0';
@@ -5639,101 +6061,108 @@
         };
         let tutorialContent = document.createElement('div');
         tutorialContent.innerHTML = `
-            <h2 style="margin: 0 0 24px 0; color: #1a1a1a; font-weight: 700; font-size: 28px;
-                    background: linear-gradient(120deg, #2b5876 0%, #4e4376 100%);
-                    -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-                ✨ 使用指南
+            <h2 style="margin: 0 0 10px 0; font-weight: 700; font-size: 26px; display: flex; align-items: center; gap: 10px;">
+                <span style="line-height: 1;">🧭</span>
+                <span style="background: linear-gradient(120deg, #4f46e5 0%, #7c3aed 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">30 秒新手上手指南</span>
             </h2>
-            <p style="color: #444; line-height: 1.8; font-size: 16px;">
-                欢迎使用 <span class="highlight-text" style="font-weight: 600;">小雅答答答</span> 答题助手！
-                这里有关于脚本功能的详细说明。
+            <p style="color: #4b5563; line-height: 1.7; font-size: 14.5px; margin: 0 0 18px 0;">
+                欢迎使用 <b>小雅答答答</b>！不用研究复杂参数，做完一次作业只需下面 <b>3 步</b>：
             </p>
-            <div style="margin: 24px 0; padding: 20px; background: #f8f9fa; border-radius: 12px; border-left: 4px solid #4e4376;">
-                <h3 style="margin: 0 0 12px 0; color: #2b5876; font-size: 18px; display: flex; align-items: center;">
-                    <span class="feature-icon">🎯</span> 核心功能
-                </h3>
-                <ol style="padding-left: 20px; color: #444; line-height: 1.6; margin: 0; font-size: 14px;">
-                    <li><strong>获取答案</strong> - 从题库获取参考答案，这是答题的第一步。</li>
-                    <li><strong>填写答案</strong> - 将获取到的答案、AI生成的答案一键自动填充到页面。</li>
-                    <li><strong>编辑答案</strong> - 灵活修改，支持手动调整、上传图片/音频辅助AI重新生成。</li>
-                    <li><strong>夸克搜题</strong> - 调用夸克搜索引擎，快速查找互联网上的相关解析。</li>
-                    <li><strong>导出作业</strong> - 将整页题目和答案导出为 Word(.docx) 或 Markdown(.md) 格式。</li>
-                </ol>
-            </div>
-            <div style="margin: 24px 0; padding: 20px; background: #f0f9ff; border-radius: 12px; border-left: 4px solid #3b82f6;">
-                <h3 style="margin: 0 0 12px 0; color: #1e40af; font-size: 18px; display: flex; align-items: center;">
-                    <span class="feature-icon">🤖</span> AI 智能解题
-                </h3>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
-                    <div>
-                        <h4 style="margin: 5px 0 8px 0; color: #1e3a8a; font-size: 15px;">文本推理 (LLM)</h4>
-                        <ul style="padding-left: 18px; color: #444; line-height: 1.6; margin: 0; font-size: 13.5px;">
-                            <li><strong>小雅 AI</strong>: 默认免费，无需配置。</li>
-                            <li><strong>自定义 API</strong>: 支持 OpenAI, Gemini, Claude 等，更强更智能。</li>
-                        </ul>
+
+            <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px;">
+                <div style="padding: 14px 16px; background: #eef2ff; border-radius: 12px; border: 1px solid #c7d2fe;">
+                    <div style="font-weight: 700; color: #312e81; font-size: 15px; margin-bottom: 4px;">第 ① 步：进作业页，点「① 获取题目与题库答案」</div>
+                    <div style="font-size: 13.5px; color: #374151; line-height: 1.6;">
+                        先在浏览器打开小雅课程里的具体<b>作业或测验做题页面</b>，然后点开悬浮球菜单中的<b>第 ① 步</b>。脚本会自动抓取题目，并尝试从共享题库匹配现成答案。
                     </div>
-                    <div>
-                        <h4 style="margin: 5px 0 8px 0; color: #1e3a8a; font-size: 15px;">图像/多模态</h4>
-                        <ul style="padding-left: 18px; color: #444; line-height: 1.6; margin: 0; font-size: 13.5px;">
-                            <li><strong>Vision 模型</strong>: 独立配置视觉模型(如OCR)，高性价比。</li>
-                            <li><strong>媒体理解</strong>: Gemini 2.5+ 可直接"看"视频、"听"音频，无需转录。</li>
-                        </ul>
+                </div>
+                <div style="padding: 14px 16px; background: #f5f3ff; border-radius: 12px; border: 1px solid #ddd6fe;">
+                    <div style="font-weight: 700; color: #4c1d95; font-size: 15px; margin-bottom: 4px;">第 ② 步：题库没找全？点「② 查看 / AI 答题 / 改答案」</div>
+                    <div style="font-size: 13.5px; color: #374151; line-height: 1.6;">
+                        • 如果第 ① 步提示<b>题库全部命中</b>，可以直接跳过第 ② 步去填表！<br>
+                        • 如果还有题目空着或想核对/修改：点<b>第 ② 步</b>打开答题面板，点击顶部 <b>「🤖 AI 批量处理」</b>（或单题点 <b>🤖 AI 辅助</b> / <b>🔍 夸克搜题</b>），等答案生成好后关闭面板即可。
+                    </div>
+                </div>
+                <div style="padding: 14px 16px; background: #ecfdf5; border-radius: 12px; border: 1px solid #a7f3d0;">
+                    <div style="font-weight: 700; color: #065f46; font-size: 15px; margin-bottom: 4px;">第 ③ 步：点「③ 一键填回作业页面」并手动提交</div>
+                    <div style="font-size: 13.5px; color: #374151; line-height: 1.6;">
+                        点<b>第 ③ 步</b>后，答案会自动填入网页对应空位。核对无误后，请记得点击小雅网页自己的<b>「提交 / 交卷」</b>按钮才算交上去哦！
                     </div>
                 </div>
             </div>
-            <div style="margin: 24px 0; padding: 20px; background: #fff7ed; border-radius: 12px; border-left: 4px solid #f97316;">
-                <h3 style="margin: 0 0 12px 0; color: #9a3412; font-size: 18px; display: flex; align-items: center;">
-                    <span class="feature-icon">☁️</span> 配置云同步 (WebDAV)
-                </h3>
-                <p style="margin: 0 0 10px 0; font-size: 14px; color: #444;">脚本不再担心重装丢失配置！通过 WebDAV (推荐坚果云)，你可以将你的个性化设置、Prompt、API Key 在多台设备间无缝同步。</p>
-                <ul style="padding-left: 20px; color: #444; line-height: 1.6; margin: 0; font-size: 13.5px;">
-                    <li><strong>配置方法</strong>: 进入 <span style="font-size: 1.1em; vertical-align: -0.1em;">⚙️</span> 设置面板底部，展开 WebDAV 区域，点击 <span style="color:#6366f1;">❓ 如何获取坚果云配置</span> 查看详细教程。</li>
-                    <li><strong>多档案管理</strong>: 支持保存多套配置方案（如"考研专用"、"英语专用"），并随意切换。</li>
-                    <li><strong>云端管理</strong>: 直接在脚本内查看云端所有备份，一键恢复或清理旧档。</li>
+
+            <div style="margin: 18px 0; padding: 16px 18px; background: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;">
+                <h3 style="margin: 0 0 10px 0; color: #1e293b; font-size: 15.5px;">🤖 新人要配置 AI 吗？10 秒看懂：</h3>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div style="background: #fff; padding: 12px; border-radius: 10px; border: 1px solid #e5e7eb;">
+                        <div style="font-weight: 700; color: #059669; font-size: 13.5px; margin-bottom: 4px;">方案 A：零配置直接用</div>
+                        <div style="font-size: 12.5px; color: #4b5563; line-height: 1.55;">
+                            默认就是 <b>小雅内置 AI</b>，不用填任何 Key，做纯文本选择题/填空/简答题直接可用（⚠️ 不支持图片题）。
+                        </div>
+                    </div>
+                    <div style="background: #fff; padding: 12px; border-radius: 10px; border: 1px solid #e5e7eb;">
+                        <div style="font-weight: 700; color: #4f46e5; font-size: 13.5px; margin-bottom: 4px;">方案 B：接入更好用的 AI（推荐）</div>
+                        <div style="font-size: 12.5px; color: #4b5563; line-height: 1.55;">
+                            点菜单 <b>⚙️ AI 设置</b> → 选 DeepSeek / 硅基流动 / Gemini → 贴上 API Key → 点“测试连接”即可。支持识图和更复杂推理！
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="margin: 18px 0; padding: 16px 18px; background: #fffbeb; border-radius: 12px; border: 1px solid #fde68a;">
+                <h3 style="margin: 0 0 8px 0; color: #92400e; font-size: 15px;">❓ 新手常见问题</h3>
+                <ul style="padding-left: 18px; color: #78350f; line-height: 1.7; margin: 0; font-size: 13px;">
+                    <li><b>点“获取”提示不在作业页？</b> 请确认已经点进了具体作业的做题界面，而不是课程目录页；若刚跳转进去，刷新一下页面重试。</li>
+                    <li><b>题库没匹配到答案怎么办？</b> 很正常（新作业题库里可能还没人交过），直接点 <b>② 查看 / AI 答题</b> 让 AI 帮你做即可。</li>
+                    <li><b>怎么把题目和答案存成文件？</b> 先点第 ① 步获取，再点菜单里的 <b>导出 Word</b> 或 <b>导出 Markdown</b>。</li>
                 </ul>
             </div>
-            <div style="display: flex; gap: 20px; margin: 24px 0;">
-                 <div style="flex: 1; padding: 20px; background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                     <h3 style="margin: 0 0 12px 0; color: #2b5876; font-size: 16px; display: flex; align-items: center;">
-                        <span class="feature-icon">⌨️</span> 常用快捷键
-                    </h3>
-                    <ul style="padding-left: 16px; color: #555; line-height: 1.6; margin: 0; font-size: 13px;">
-                        <li><strong>Ctrl+Shift+A</strong>: 获取答案</li>
-                        <li><strong>Ctrl+Shift+F</strong>: 填写答案</li>
-                        <li><strong>Ctrl+Shift+E</strong>: 编辑答案</li>
-                        <li><strong>Ctrl+Shift+Q</strong>: 导出Word</li>
+
+            <div style="display: flex; gap: 12px; margin-top: 20px; flex-wrap: wrap;">
+                <button type="button" id="tutorial-open-ai-settings" style="flex: 1; min-width: 160px; padding: 11px 16px; border: 1px solid #c7d2fe; border-radius: 10px; background: #eef2ff; color: #4338ca; font-size: 14px; font-weight: 600; cursor: pointer;">⚙️ 打开 AI 设置</button>
+                <button type="button" id="tutorial-start-fetch" style="flex: 1; min-width: 180px; padding: 11px 16px; border: none; border-radius: 10px; background: linear-gradient(135deg, #6366f1, #4f46e5); color: #ffffff; font-size: 14px; font-weight: 600; cursor: pointer;">🕷️ 立即获取当前页题目</button>
+            </div>
+
+            <div style="display: flex; gap: 16px; margin-top: 20px; flex-wrap: wrap;">
+                 <div style="flex: 1; min-width: 220px; padding: 14px 16px; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb;">
+                     <h4 style="margin: 0 0 8px 0; color: #2b5876; font-size: 14px;">⌨️ 常用快捷键</h4>
+                    <ul style="padding-left: 16px; color: #555; line-height: 1.6; margin: 0; font-size: 12.5px;">
+                        <li><strong>Ctrl+Shift+A</strong>: ① 获取题目与答案</li>
+                        <li><strong>Ctrl+Shift+E</strong>: ② 查看 / AI 答题</li>
+                        <li><strong>Ctrl+Shift+F</strong>: ③ 一键填回网页</li>
+                        <li><strong>Ctrl+Shift+Q</strong>: 导出 Word</li>
                     </ul>
                 </div>
-                <div style="flex: 1; padding: 20px; background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-                    <h3 style="margin: 0 0 12px 0; color: #2b5876; font-size: 16px; display: flex; align-items: center;">
-                        <span class="feature-icon">💡</span> 重要提示
-                    </h3>
-                    <ul style="padding-left: 16px; color: #555; line-height: 1.6; margin: 0; font-size: 13px;">
-                        <li style="margin-bottom: 6px;">必须在<strong>作业的资源页面</strong>(URL含/resource/)点击获取。</li>
-                        <li style="margin-bottom: 6px;">AI 功能需自备 Key，脚本不提供。</li>
-                        <li>请自行核对答案，AI 仅供辅助。</li>
-                    </ul>
+                <div style="flex: 1; min-width: 220px; padding: 14px 16px; background: #fff; border-radius: 12px; border: 1px solid #e5e7eb;">
+                    <h4 style="margin: 0 0 8px 0; color: #2b5876; font-size: 14px;">🤝 反馈与交流</h4>
+                    <p style="color: #666; font-size: 12.5px; margin: 0 0 8px 0;">遇到问题或建议，欢迎邮件反馈或访问主页。</p>
+                    <div style="font-size: 12.5px;">
+                        <a href="mailto:zygame1314@gmail.com" style="color: #4f46e5; margin-right: 12px; text-decoration: none;">📧 发送邮件</a>
+                        <a href="https://blog.zygame1314.com" target="_blank" style="color: #4f46e5; text-decoration: none;">🌐 个人主页</a>
+                    </div>
                 </div>
             </div>
-             <div style="margin-top: 32px; padding: 20px; background: #fff; border-radius: 12px; border: 1px dashed #4e4376; display: flex; align-items: center; justify-content: space-between;">
-                <div>
-                   <h3 style="margin: 0 0 5px 0; color: #2b5876; font-size: 16px;">
-                        <span class="feature-icon">🤝</span> 反馈与交流
-                    </h3>
-                    <p style="color: #666; font-size: 13px; margin: 0;">
-                        遇到问题？欢迎邮件反馈或访问主页。
-                    </p>
-                </div>
-                <div style="font-size: 13px;">
-                     <a href="mailto:zygame1314@gmail.com" style="color: #4e4376; margin-right: 15px; text-decoration: none;">📧 发送邮件</a>
-                     <a href="https://blog.zygame1314.com" target="_blank" style="color: #4e4376; text-decoration: none;">🌐 个人主页</a>
-                </div>
-            </div>
-            <p style="margin: 30px 0 0 0; text-align: center; color: #888; font-size: 13px;">别太依赖脚本哦，多动脑才是真本事！😉</p>
-            <p style="color: #bbb; font-size: 12px; text-align: center; margin-top: 5px;">
-                版权 © zygame1314 保留所有权利。
-            </p>
+            <p style="margin: 20px 0 0 0; text-align: center; color: #888; font-size: 12.5px;">AI 仅供参考，提交前请自行核对关键题目哦！😉</p>
         `;
+        const openAiBtn = tutorialContent.querySelector('#tutorial-open-ai-settings');
+        const startFetchBtn = tutorialContent.querySelector('#tutorial-start-fetch');
+        const closeTutorialNow = () => {
+            if (document.body.contains(modalOverlay)) {
+                document.body.removeChild(modalOverlay);
+            }
+        };
+        if (openAiBtn) {
+            openAiBtn.onclick = () => {
+                closeTutorialNow();
+                showAISettingsPanel();
+            };
+        }
+        if (startFetchBtn) {
+            startFetchBtn.onclick = () => {
+                closeTutorialNow();
+                getAndStoreAnswers();
+            };
+        }
         tutorialContent.style.fontSize = '16px';
         tutorialContent.style.lineHeight = '1.6';
         modalContent.style.scrollbarWidth = 'thin';
@@ -6143,8 +6572,10 @@
             4: "填空题",
             5: "判断题",
             6: "简答题",
-            9: "数组题",
+            7: "附件题",
+            8: "投票题",
             10: "编程题",
+            11: "量表题",
             12: "排序题",
             13: "匹配题"
         };
@@ -7055,6 +7486,10 @@
             this._steps = [];
             this._currentStepIndex = -1;
             this._buffer = "";
+            this._partialLineFlushed = false;
+            this._inCodeBlock = false;
+            this._codeFenceMarker = '';
+            this._renderScheduled = false;
             this.isUserScrolledUp = false;
             this._isFirstChunk = true;
         }
@@ -7072,8 +7507,8 @@
                 this.detailsElement = this.thinkingProcessDiv.querySelector('details');
                 if (!this.detailsElement) {
                     this.thinkingProcessDiv.innerHTML = `
-                    <details style="margin-top: 15px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f9fafb;">
-                        <summary style="padding: 8px 12px; cursor: pointer; font-weight: 600; color: #4b5569; font-size: 13px; list-style: none; display: flex; align-items: center;">
+                    <details>
+                        <summary>
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 6px; transition: transform 0.2s;"><path d="M9 18l6-6-6-6"/></svg>
                             查看 AI 思考过程
                         </summary>
@@ -7110,6 +7545,7 @@
                     previousStep.title = newTitle;
                     previousStep.titleElement.textContent = newTitle;
                 }
+                this._renderStepImmediate(previousStep);
                 previousStep.element.classList.remove('active');
                 previousStep.element.classList.add('completed');
             }
@@ -7119,11 +7555,11 @@
             <div class="timeline-marker"></div>
             <div class="timeline-content">
                 <h4></h4>
-                <p></p>
+                <div class="timeline-step-body"></div>
             </div>
         `;
             const titleElement = stepElement.querySelector('h4');
-            const contentElement = stepElement.querySelector('p');
+            const contentElement = stepElement.querySelector('.timeline-step-body');
             titleElement.textContent = title;
             this.timelineContainer.appendChild(stepElement);
             this._currentStepIndex++;
@@ -7138,52 +7574,91 @@
                 requestAnimationFrame(() => this._scrollToBottom());
             }
         }
+        _renderStepImmediate(step) {
+            if (!step || !step.contentElement) return;
+            const renderedHtml = renderSimpleMarkdown(step.content);
+            step.contentElement.innerHTML = renderedHtml;
+            applyMathRendering(step.contentElement);
+            if (!this.isUserScrolledUp) {
+                this._scrollToBottom();
+            }
+        }
         _updateCurrentStepContent(text) {
+            if (!text) return;
             if (this._currentStepIndex === -1 || !this._steps[this._currentStepIndex]) return;
             const currentStep = this._steps[this._currentStepIndex];
             currentStep.content += text;
-            const renderedHtml = renderSimpleMarkdown(currentStep.content);
-            requestAnimationFrame(() => {
-                currentStep.contentElement.innerHTML = renderedHtml;
-                applyMathRendering(currentStep.contentElement);
-                if (!this.isUserScrolledUp) {
-                    this._scrollToBottom();
+            if (!this._renderScheduled) {
+                this._renderScheduled = true;
+                requestAnimationFrame(() => {
+                    this._renderScheduled = false;
+                    const activeStep = this._steps[this._currentStepIndex];
+                    if (activeStep) {
+                        this._renderStepImmediate(activeStep);
+                    }
+                });
+            }
+        }
+        _applyStepTitle(title) {
+            if (this._currentStepIndex === 0 && this._steps[0].title === "正在思考..." && this._steps[0].content.trim() === "") {
+                this._steps[0].title = title;
+                this._steps[0].titleElement.textContent = title;
+            } else {
+                this._createNewStep(title);
+            }
+        }
+        _processLine(line, withNewline) {
+            const trimmed = line.trim();
+            const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+            if (fenceMatch) {
+                if (!this._inCodeBlock) {
+                    this._inCodeBlock = true;
+                    this._codeFenceMarker = fenceMatch[1][0];
+                } else if (trimmed.startsWith(this._codeFenceMarker.repeat(3))) {
+                    this._inCodeBlock = false;
+                    this._codeFenceMarker = '';
                 }
-            });
+                this._updateCurrentStepContent(line + (withNewline ? '\n' : ''));
+                return;
+            }
+            if (!this._inCodeBlock && !this._partialLineFlushed) {
+                const titleMatch = trimmed.match(/^\*\*([^*\n]+?)\*\*$/);
+                if (titleMatch) {
+                    const newTitle = titleMatch[1].trim();
+                    if (newTitle) {
+                        this._applyStepTitle(newTitle);
+                        return;
+                    }
+                }
+            }
+            this._updateCurrentStepContent(line + (withNewline ? '\n' : ''));
         }
         addContent(delta) {
-            if (!this._ensureUi()) return;
+            if (!delta || !this._ensureUi()) return;
             if (this._isFirstChunk) {
                 this.show(true);
                 this._isFirstChunk = false;
             } else {
                 this.show(false);
             }
-            this._buffer += delta;
             if (this._currentStepIndex === -1) {
                 this._createNewStep("正在思考...");
             }
-            while (true) {
-                const titleMatch = this._buffer.match(/\*\*(.*?)\*\*/);
-                if (!titleMatch) {
-                    if (this._buffer.length > 0) {
-                        this._updateCurrentStepContent(this._buffer);
-                        this._buffer = '';
-                    }
-                    break;
+            this._buffer += delta.replace(/\r\n?/g, '\n');
+            let nlIndex;
+            while ((nlIndex = this._buffer.indexOf('\n')) !== -1) {
+                const line = this._buffer.slice(0, nlIndex);
+                this._buffer = this._buffer.slice(nlIndex + 1);
+                this._processLine(line, true);
+                this._partialLineFlushed = false;
+            }
+            if (this._buffer.length > 0) {
+                const mightBeStandaloneHeader = !this._inCodeBlock && !this._partialLineFlushed && /^[ \t]*\*/.test(this._buffer) && !/^\s*\*\*[^*\n]+?\*\*\s*\S/.test(this._buffer);
+                if (!mightBeStandaloneHeader) {
+                    this._updateCurrentStepContent(this._buffer);
+                    this._buffer = '';
+                    this._partialLineFlushed = true;
                 }
-                const contentBeforeTitle = this._buffer.substring(0, titleMatch.index);
-                const newTitle = titleMatch[1].trim();
-                if (this._currentStepIndex === 0 && this._steps[0].title === "正在思考..." && this._steps[0].content === "" && contentBeforeTitle.trim() === "") {
-                    this._steps[0].title = newTitle;
-                    this._steps[0].titleElement.textContent = newTitle;
-                } else {
-                    if (contentBeforeTitle) {
-                        this._updateCurrentStepContent(contentBeforeTitle);
-                    }
-                    this._createNewStep(newTitle);
-                }
-                this._buffer = this._buffer.substring(titleMatch.index + titleMatch[0].length);
             }
         }
         show(makeOpen = true) {
@@ -7205,12 +7680,21 @@
             this._steps = [];
             this._currentStepIndex = -1;
             this._buffer = "";
+            this._partialLineFlushed = false;
+            this._inCodeBlock = false;
+            this._codeFenceMarker = '';
+            this._renderScheduled = false;
             this.isUserScrolledUp = false;
             this._isFirstChunk = true;
             this.hide();
         }
         finalize() {
             if (!this._ensureUi()) return;
+            if (this._buffer) {
+                this._processLine(this._buffer, false);
+                this._buffer = '';
+                this._partialLineFlushed = false;
+            }
             if (this._currentStepIndex > -1 && this._steps[this._currentStepIndex]) {
                 const lastStep = this._steps[this._currentStepIndex];
                 if (lastStep.title === "正在思考...") {
@@ -7218,6 +7702,7 @@
                     lastStep.title = finalTitle;
                     lastStep.titleElement.textContent = finalTitle;
                 }
+                this._renderStepImmediate(lastStep);
                 lastStep.element.classList.remove('active');
                 lastStep.element.classList.add('completed');
             }
@@ -7247,6 +7732,15 @@
             this.thinkStartTag = '<think>';
             this.thinkEndTag = '</think>';
         }
+        _getPartialTagLength(text, tag) {
+            const maxCheck = Math.min(text.length, tag.length - 1);
+            for (let len = maxCheck; len >= 1; len--) {
+                if (tag.startsWith(text.slice(-len))) {
+                    return len;
+                }
+            }
+            return 0;
+        }
         processChunk(delta) {
             if (!delta) return;
             this.buffer += delta;
@@ -7263,11 +7757,15 @@
                         this.isThinking = true;
                         this.buffer = this.buffer.substring(thinkStartIndex + this.thinkStartTag.length);
                     } else {
-                        this.currentMainContent += this.buffer;
-                        if (typeof this.onUpdateTarget === 'function') {
-                            this.onUpdateTarget(this.buffer);
+                        const partialLen = this._getPartialTagLength(this.buffer, this.thinkStartTag);
+                        const safeChunk = partialLen > 0 ? this.buffer.slice(0, -partialLen) : this.buffer;
+                        if (safeChunk) {
+                            this.currentMainContent += safeChunk;
+                            if (typeof this.onUpdateTarget === 'function') {
+                                this.onUpdateTarget(safeChunk);
+                            }
                         }
-                        this.buffer = '';
+                        this.buffer = partialLen > 0 ? this.buffer.slice(-partialLen) : '';
                         break;
                     }
                 } else {
@@ -7279,9 +7777,13 @@
                         this.isThinking = false;
                         this.buffer = this.buffer.substring(thinkEndIndex + this.thinkEndTag.length);
                     } else {
-                        this.currentThinkingContent += this.buffer;
-                        this.thinkingHandler.addContent(this.buffer);
-                        this.buffer = '';
+                        const partialLen = this._getPartialTagLength(this.buffer, this.thinkEndTag);
+                        const safeChunk = partialLen > 0 ? this.buffer.slice(0, -partialLen) : this.buffer;
+                        if (safeChunk) {
+                            this.currentThinkingContent += safeChunk;
+                            this.thinkingHandler.addContent(safeChunk);
+                        }
+                        this.buffer = partialLen > 0 ? this.buffer.slice(-partialLen) : '';
                         break;
                     }
                 }
@@ -7292,7 +7794,7 @@
             if (this.buffer) {
                 if (this.isThinking) {
                     this.currentThinkingContent += this.buffer;
-                    this.thinkingHandler.update(this.buffer);
+                    this.thinkingHandler.addContent(this.buffer);
                 } else {
                     this.currentMainContent += this.buffer;
                     if (typeof this.onUpdateTarget === 'function') {
@@ -7908,6 +8410,11 @@
                 imageDescriptions = combinedDescriptions;
                 finalPrompt = await buildMultimodalPrompt(effectiveProvider, question, promptTemplate, customPrompts, currentAnswerContent, transcriptionText, paperDescription, temporaryPrompt, imageDescriptions, []);
                 finalPrompt = finalPrompt.map(p => p.text || '').join('');
+            } else if (effectiveProvider === 'default') {
+                console.warn('[AI流程] 检测到图片，但小雅内置 AI 不支持识图，且未配置独立视觉模型。');
+                showNotification('⚠️ 小雅内置 AI 不支持识图，已仅按纯文本作答。如需识图请在 AI 设置中切换支持视觉的模型或配置独立视觉模型。', { type: 'warning', duration: 4000 });
+                finalPrompt = await buildMultimodalPrompt(effectiveProvider, question, promptTemplate, customPrompts, currentAnswerContent, transcriptionText, paperDescription, temporaryPrompt, '', []);
+                finalPrompt = finalPrompt.map(p => p.text || '').join('');
             } else {
                 console.log('[AI流程] 检测到图片，使用主AI模型的视觉能力');
                 finalPrompt = await buildMultimodalPrompt(effectiveProvider, question, promptTemplate, customPrompts, currentAnswerContent, transcriptionText, paperDescription, temporaryPrompt, '', temporaryImages);
@@ -8245,7 +8752,10 @@
                 return false;
         }
     }
-    function showAnswerEditor() {
+    async function showAnswerEditor() {
+        if (!(await ensureCurrentTaskDataLoaded('查看 / 编辑答案'))) {
+            return;
+        }
         if (!document.getElementById('custom-checkbox-style')) {
             const style = document.createElement('style');
             style.id = 'custom-checkbox-style';
@@ -8293,6 +8803,16 @@
                     opacity: 1;
                     transform: scale(1);
                 }
+                .batch-ai-checkbox-label {
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    color: #4f46e5;
+                    background: #eef2ff;
+                    border: 1px solid #c7d2fe;
+                    padding: 1px 6px;
+                    border-radius: 999px;
+                    line-height: 1.4;
+                }
                 .batch-ai-checkbox {
                     display: none;
                 }
@@ -8315,7 +8835,7 @@
         videoCache = {}
         let storedData = localStorage.getItem('answerData');
         if (!storedData) {
-            showNotification('未找到存储的数据，请先点击"获取答案"按钮。', { type: 'error', keywords: ['存储', '答案', '获取'], animation: 'fadeSlide' });
+            showNotification('未找到存储的数据，请先获取当前页面题目。', { type: 'warning', animation: 'fadeSlide' });
             return;
         }
         let isContentModified = false;
@@ -8555,7 +9075,7 @@
                 );
                 if (!confirmed) {
                     showNotification('操作已取消。', { type: 'info' });
-                    return;
+                    return false;
                 }
             }
             if (areAITasksRunning()) {
@@ -8565,7 +9085,7 @@
                 );
                 if (!confirmed) {
                     showNotification('操作已取消，AI 任务将继续。', { type: 'info' });
-                    return;
+                    return false;
                 }
                 cancelAllAITasks();
                 showNotification('所有 AI 任务已中止。', { type: 'warning' });
@@ -8589,6 +9109,7 @@
                 }
                 document.removeEventListener('keydown', handleEscapeKey);
             }, 400);
+            return true;
         };
         function createAIButton(targetInput, question) {
             let aiButton = document.createElement('button');
@@ -9117,7 +9638,7 @@
             const progress = createProgressBar();
             progress.show();
             const aiAssistAllButton = modalContainer.querySelector('#ai-assist-all-btn');
-            const saveButton = modalContainer.querySelector('button[style*="background-color: #4f46e5;"]');
+            const saveButton = modalContainer.querySelector('#editor-save-btn') || modalContainer.querySelector('button[style*="background-color: #4f46e5;"]');
             const originalButtonHTML = aiAssistAllButton.innerHTML;
             aiAssistAllButton.disabled = true;
             aiAssistAllButton.style.opacity = '0.6';
@@ -9134,11 +9655,11 @@
                 document.head.appendChild(style);
             }
             const cancelButton = document.createElement('button');
-            cancelButton.textContent = '取消处理';
+            cancelButton.textContent = '⏹️ 取消处理';
             cancelButton.style.cssText = `
-                width: 100%; margin-bottom: 15px; padding: 12px 24px; font-size: 16px; border: none;
-                border-radius: 12px; background-color: #ef4444; color: white; cursor: pointer;
-                transition: all 0.3s ease; box-shadow: 0 4px 6px rgba(239, 68, 68, 0.2);
+                padding: 10px 16px; font-size: 14px; font-weight: 600; border: none;
+                border-radius: 10px; background-color: #ef4444; color: white; cursor: pointer;
+                transition: all 0.2s ease; box-shadow: 0 3px 8px rgba(239, 68, 68, 0.22); white-space: nowrap;
             `;
             cancelButton.onclick = () => {
                 stopProcessing = true;
@@ -9813,9 +10334,16 @@
             };
             buttonContainer.appendChild(quarkButton);
             buttonContainer.appendChild(charCount);
-            inputContainer.appendChild(answerInput);
-            inputContainer.appendChild(buttonContainer);
-            inputContainer.appendChild(decorativeLine);
+            let editorWrapper = document.createElement('div');
+            editorWrapper.style.position = 'relative';
+            editorWrapper.style.width = '100%';
+            editorWrapper.style.paddingBottom = '40px';
+            editorWrapper.appendChild(answerInput);
+            editorWrapper.appendChild(buttonContainer);
+            editorWrapper.appendChild(decorativeLine);
+            inputContainer.style.paddingBottom = '0px';
+            inputContainer.appendChild(editorWrapper);
+            mathPreviewContainer.style.marginTop = '16px';
             inputContainer.appendChild(mathPreviewContainer);
             updateMathPreview();
             let thinkingProcessDiv = document.createElement('div');
@@ -9843,86 +10371,153 @@
             cleanup();
             closeModal();
         };
+        const totalEditorQuestions = answerData.length;
+        const answeredEditorQuestions = answerData.filter(q => questionHasAnswer(q)).length;
+        const missingEditorQuestions = totalEditorQuestions - answeredEditorQuestions;
         title.style.cssText = `
-            margin: 20px 0 28px 0;
+            margin: 6px 0 12px 0;
             color: #111827;
-            font-size: 24px;
-            font-weight: 600;
-            text-align: center;
-        `;
-        title.textContent = '查看/编辑答案';
-        saveButton.style.cssText = `
-            width: 100%;
-            margin-bottom: 24px;
-            padding: 12px 24px;
-            font-size: 16px;
-            border: none;
-            border-radius: 12px;
-            background-color: #4f46e5;
-            color: #ffffff;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 6px -1px rgba(79, 70, 229, 0.1), 0 2px 4px -1px rgba(79, 70, 229, 0.06);
-        `;
-        saveButton.innerHTML = `
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 6px;">
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-                <polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline>
-            </svg>
-            保存修改
-        `;
-        saveButton.onmouseover = () => {
-            saveButton.style.backgroundColor = '#4338ca';
-            saveButton.style.transform = 'translateY(-1px)';
-            saveButton.style.boxShadow = '0 6px 8px -1px rgba(79, 70, 229, 0.1), 0 4px 6px -1px rgba(79, 70, 229, 0.06)';
-        };
-        saveButton.onmouseout = () => {
-            saveButton.style.backgroundColor = '#4f46e5';
-            saveButton.style.transform = 'translateY(0)';
-            saveButton.style.boxShadow = '0 4px 6px -1px rgba(79, 70, 229, 0.1), 0 2px 4px -1px rgba(79, 70, 229, 0.06)';
-        };
-        saveButton.title = '保存修改后的答案到本地存储';
-        let aiAssistAllButton = document.createElement('button');
-        aiAssistAllButton.id = 'ai-assist-all-btn';
-        aiAssistAllButton.innerHTML = `
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 6px;">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                <line x1="12" y1="19" x2="12" y2="23"></line>
-            </svg>
-            AI 批量处理
-        `;
-        aiAssistAllButton.style.cssText = `
-            width: 100%;
-            margin-bottom: 15px;
-            padding: 12px 24px;
-            font-size: 16px;
-            border: none;
-            border-radius: 12px;
-            background: #10b981;
-            color: #ffffff;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 6px -1px rgba(16, 185, 129, 0.2), 0 2px 4px -1px rgba(16, 185, 129, 0.1);
+            font-size: 21px;
+            font-weight: 700;
             display: flex;
             align-items: center;
             justify-content: center;
+            gap: 10px;
+            flex-wrap: wrap;
         `;
-        aiAssistAllButton.title = '使用 AI 尝试完成所有勾选的题目（消耗 Token 较多）';
+        title.innerHTML = `
+            <span>查看 / 编辑 & AI 答题</span>
+            <span style="font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;">共 ${totalEditorQuestions} 题 · 已有内容 ${answeredEditorQuestions} 题${missingEditorQuestions > 0 ? ` · 待补全 ${missingEditorQuestions} 题` : ''}</span>
+        `;
+
+        const editorGuideBar = document.createElement('div');
+        editorGuideBar.style.cssText = `
+            margin-bottom: 12px;
+            padding: 9px 14px;
+            border-radius: 10px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            color: #475569;
+            font-size: 12.5px;
+            line-height: 1.5;
+            display: ${localStorage.getItem('xiaoya_editor_tip_hidden') ? 'none' : 'flex'};
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        `;
+        editorGuideBar.innerHTML = `
+            <span>💡 <b>新手用法：</b>左侧目录 🟩=已有内容、⬜=空着。勾选每题左上角 <b>[AI]</b> 框后点下方 <b>「🤖 AI 批量做选中题」</b>；改完直接点右侧 <b>「✍️ 保存并填回网页」</b>！</span>
+            <button type="button" style="flex-shrink:0;padding:3px 9px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#64748b;font-size:12px;cursor:pointer;">知道了</button>
+        `;
+        editorGuideBar.querySelector('button').onclick = () => {
+            localStorage.setItem('xiaoya_editor_tip_hidden', '1');
+            editorGuideBar.style.display = 'none';
+        };
+
+        const editorToolbar = document.createElement('div');
+        editorToolbar.style.cssText = `
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        `;
+
+        saveButton.id = 'editor-save-btn';
+        saveButton.style.cssText = `
+            padding: 10px 18px;
+            font-size: 14px;
+            font-weight: 600;
+            border: 1px solid #d1d5db;
+            border-radius: 10px;
+            background-color: #ffffff;
+            color: #374151;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            white-space: nowrap;
+        `;
+        saveButton.innerHTML = `
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 6px;">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            仅保存修改
+        `;
+        saveButton.onmouseover = () => {
+            saveButton.style.backgroundColor = '#f3f4f6';
+            saveButton.style.borderColor = '#a5b4fc';
+        };
+        saveButton.onmouseout = () => {
+            saveButton.style.backgroundColor = '#ffffff';
+            saveButton.style.borderColor = '#d1d5db';
+        };
+        saveButton.title = '仅把当前修改保存到本地缓存（不自动填入网页）';
+
+        let saveAndFillButton = document.createElement('button');
+        saveAndFillButton.id = 'editor-save-fill-btn';
+        saveAndFillButton.style.cssText = `
+            padding: 10px 20px;
+            font-size: 14.5px;
+            font-weight: 600;
+            border: none;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);
+            color: #ffffff;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 10px rgba(79, 70, 229, 0.24);
+            display: inline-flex;
+            align-items: center;
+            white-space: nowrap;
+        `;
+        saveAndFillButton.innerHTML = `✍️ 保存并填回网页`;
+        saveAndFillButton.title = '保存修改并立即把答案自动填回当前小雅作业页面';
+        saveAndFillButton.onmouseover = () => {
+            saveAndFillButton.style.transform = 'translateY(-1px)';
+            saveAndFillButton.style.boxShadow = '0 6px 14px rgba(79, 70, 229, 0.34)';
+        };
+        saveAndFillButton.onmouseout = () => {
+            saveAndFillButton.style.transform = 'translateY(0)';
+            saveAndFillButton.style.boxShadow = '0 4px 10px rgba(79, 70, 229, 0.24)';
+        };
+
+        let aiAssistAllButton = document.createElement('button');
+        aiAssistAllButton.id = 'ai-assist-all-btn';
+        aiAssistAllButton.innerHTML = `🤖 AI 批量做选中题`;
+        aiAssistAllButton.style.cssText = `
+            flex: 1;
+            min-width: 190px;
+            padding: 10px 18px;
+            font-size: 14.5px;
+            font-weight: 600;
+            border: none;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            color: #ffffff;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 10px rgba(16, 185, 129, 0.22);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+        `;
+        aiAssistAllButton.title = '使用 AI 尝试完成所有勾选了 [AI] 的题目';
         aiAssistAllButton.onmouseover = () => {
-            aiAssistAllButton.style.background = '#059669';
             aiAssistAllButton.style.transform = 'translateY(-1px)';
-            aiAssistAllButton.style.boxShadow = '0 6px 8px -1px rgba(16, 185, 129, 0.2), 0 4px 6px -1px rgba(16, 185, 129, 0.1)';
+            aiAssistAllButton.style.boxShadow = '0 6px 14px rgba(16, 185, 129, 0.32)';
         };
         aiAssistAllButton.onmouseout = () => {
-            aiAssistAllButton.style.background = '#10b981';
             aiAssistAllButton.style.transform = 'translateY(0)';
-            aiAssistAllButton.style.boxShadow = '0 4px 6px -1px rgba(16, 185, 129, 0.2), 0 2px 4px -1px rgba(16, 185, 129, 0.1)';
+            aiAssistAllButton.style.boxShadow = '0 4px 10px rgba(16, 185, 129, 0.22)';
         };
         aiAssistAllButton.onclick = () => {
             startAIAssistAll(answerData, modalContainer);
         };
-        saveButton.onclick = () => {
+
+        const persistEditorAnswers = () => {
             answerData.forEach(question => {
                 if (question.subQuestions && Array.isArray(question.subQuestions)) {
                     question.subQuestions.forEach(subQuestion => {
@@ -9933,9 +10528,57 @@
                 }
             });
             localStorage.setItem('answerData', JSON.stringify(answerData));
+        };
+
+        saveButton.onclick = () => {
+            persistEditorAnswers();
             showNotification('答案已保存，旧答案已被替换', { type: 'success', keywords: ['答案', '保存', '替换'], animation: 'scale' });
             closeModal(true);
         };
+        saveAndFillButton.onclick = async () => {
+            persistEditorAnswers();
+            await closeModal(true);
+            fillAnswers();
+        };
+        const refreshEditorBtn = document.createElement('button');
+        refreshEditorBtn.id = 'editor-refresh-fetch-btn';
+        refreshEditorBtn.type = 'button';
+        refreshEditorBtn.textContent = '🔄 刷新题目';
+        refreshEditorBtn.title = '重新从当前网页获取最新题目与题库答案（如刚切到新作业时使用）';
+        refreshEditorBtn.style.cssText = `
+            padding: 10px 14px;
+            font-size: 13.5px;
+            font-weight: 600;
+            border: 1px solid #d1d5db;
+            border-radius: 10px;
+            background-color: #f9fafb;
+            color: #4b5563;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            white-space: nowrap;
+        `;
+        refreshEditorBtn.onmouseover = () => {
+            refreshEditorBtn.style.backgroundColor = '#eef2ff';
+            refreshEditorBtn.style.borderColor = '#a5b4fc';
+            refreshEditorBtn.style.color = '#4338ca';
+        };
+        refreshEditorBtn.onmouseout = () => {
+            refreshEditorBtn.style.backgroundColor = '#f9fafb';
+            refreshEditorBtn.style.borderColor = '#d1d5db';
+            refreshEditorBtn.style.color = '#4b5563';
+        };
+        refreshEditorBtn.onclick = async () => {
+            if (!(await closeModal(false))) return;
+            const fetched = await getAndStoreAnswers();
+            if (fetched) {
+                setTimeout(() => showAnswerEditor(), 420);
+            }
+        };
+
+        editorToolbar.appendChild(aiAssistAllButton);
+        editorToolbar.appendChild(refreshEditorBtn);
+        editorToolbar.appendChild(saveButton);
+        editorToolbar.appendChild(saveAndFillButton);
         let tocContainer = document.createElement('div');
         tocContainer.id = 'toc-container';
         tocContainer.style.cssText = `
@@ -10118,6 +10761,10 @@
             }
         });
         tocContainer.appendChild(tocTitle);
+        const tocLegend = document.createElement('div');
+        tocLegend.style.cssText = 'display:flex; gap:10px; flex-wrap:wrap; font-size:11.5px; color:#6b7280; margin-bottom:10px;';
+        tocLegend.innerHTML = '<span>🟩 已有答案</span><span>⬜ 待作答</span><span>🟪 当前题</span>';
+        tocContainer.appendChild(tocLegend);
         tocContainer.appendChild(tocList);
         const selectionControls = document.createElement('div');
         selectionControls.style.cssText = `
@@ -10129,9 +10776,18 @@
             gap: 10px;
         `;
         const selectionTitle = document.createElement('h4');
-        selectionTitle.textContent = '批量选择工具';
-        selectionTitle.style.cssText = 'margin: 0 0 8px 0; font-size: 15px; color: #374151; font-weight: 600;';
+        selectionTitle.textContent = '批量 AI 勾选工具';
+        selectionTitle.style.cssText = 'margin: 0 0 8px 0; font-size: 14px; color: #374151; font-weight: 600;';
         selectionControls.appendChild(selectionTitle);
+        const updateBatchSelectedCount = () => {
+            const count = modalContainer.querySelectorAll('.batch-ai-checkbox:checked').length;
+            selectionTitle.textContent = `批量 AI 勾选（已选 ${count} 题）`;
+            if (!aiAssistAllButton.disabled) {
+                aiAssistAllButton.innerHTML = count > 0
+                    ? `🤖 AI 批量做选中题（${count} 题）`
+                    : `🤖 AI 批量做选中题`;
+            }
+        };
         const buttonGroup = document.createElement('div');
         buttonGroup.style.cssText = 'display: flex; gap: 8px; flex-wrap: wrap;';
         const btnSelectAll = document.createElement('button');
@@ -10160,9 +10816,11 @@
         btnSelectUnanswered.onmouseout = () => { btnSelectUnanswered.style.backgroundColor = '#eef2ff'; };
         btnSelectAll.onclick = () => {
             modalContainer.querySelectorAll('.batch-ai-checkbox').forEach(cb => cb.checked = true);
+            updateBatchSelectedCount();
         };
         btnSelectNone.onclick = () => {
             modalContainer.querySelectorAll('.batch-ai-checkbox').forEach(cb => cb.checked = false);
+            updateBatchSelectedCount();
         };
         btnSelectUnanswered.onclick = () => {
             modalContainer.querySelectorAll('.question-editor-container, div[data-subquestion-id]').forEach(container => {
@@ -10171,6 +10829,7 @@
                     checkbox.checked = container.dataset.hasAnswer === 'false';
                 }
             });
+            updateBatchSelectedCount();
         };
         buttonGroup.appendChild(btnSelectAll);
         buttonGroup.appendChild(btnSelectNone);
@@ -10187,7 +10846,9 @@
         `;
         const renderTemporaryPromptUI = () => {
             const aiConfig = JSON.parse(localStorage.getItem('aiConfig') || '{}');
-            const isVisionEnabled = aiConfig.visionEnabled === true;
+            const isXiaoyaMain = (aiConfig.provider || 'default') === 'default';
+            const hasIndependentVision = aiConfig.visionProvider && aiConfig.visionProvider !== 'main_model';
+            const isVisionEnabled = aiConfig.visionEnabled === true && (!isXiaoyaMain || hasIndependentVision);
             const promptContainer = document.createElement('div');
             promptContainer.id = 'temporary-prompt-container';
             promptContainer.style.cssText = `
@@ -10390,8 +11051,13 @@
                 const customCheckbox = document.createElement('span');
                 customCheckbox.className = 'batch-ai-checkbox-custom';
                 customCheckbox.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+                const customCheckboxTag = document.createElement('span');
+                customCheckboxTag.className = 'batch-ai-checkbox-label';
+                customCheckboxTag.textContent = 'AI';
+                batchAiCheckbox.addEventListener('change', updateBatchSelectedCount);
                 batchAiCheckboxWrapper.appendChild(batchAiCheckbox);
                 batchAiCheckboxWrapper.appendChild(customCheckbox);
+                batchAiCheckboxWrapper.appendChild(customCheckboxTag);
                 headerLine.appendChild(batchAiCheckboxWrapper);
                 const titleHeader = document.createElement('div');
                 titleHeader.style.cssText = 'display: flex; align-items: center; white-space: nowrap; flex-shrink: 0;';
@@ -10503,8 +11169,13 @@
                         const subCustomCheckbox = document.createElement('span');
                         subCustomCheckbox.className = 'batch-ai-checkbox-custom';
                         subCustomCheckbox.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+                        const subCustomCheckboxTag = document.createElement('span');
+                        subCustomCheckboxTag.className = 'batch-ai-checkbox-label';
+                        subCustomCheckboxTag.textContent = 'AI';
+                        subBatchAiCheckbox.addEventListener('change', updateBatchSelectedCount);
                         subBatchAiCheckboxWrapper.appendChild(subBatchAiCheckbox);
                         subBatchAiCheckboxWrapper.appendChild(subCustomCheckbox);
+                        subBatchAiCheckboxWrapper.appendChild(subCustomCheckboxTag);
                         subHeaderLine.appendChild(subBatchAiCheckboxWrapper);
                         const subTitleHeader = document.createElement('div');
                         subTitleHeader.style.cssText = 'display: flex; align-items: center; white-space: nowrap; flex-shrink: 0;';
@@ -11230,8 +11901,8 @@
         modalContainer.appendChild(dragHandle);
         modalContainer.appendChild(closeButton);
         modalContainer.appendChild(title);
-        modalContainer.appendChild(aiAssistAllButton);
-        modalContainer.appendChild(saveButton);
+        modalContainer.appendChild(editorGuideBar);
+        modalContainer.appendChild(editorToolbar);
         modalContainer.appendChild(modalContentWrapper);
         modalContentWrapper.appendChild(tocContainer);
         modalContentWrapper.appendChild(content);
@@ -11938,6 +12609,7 @@
             content.prepend(descriptionContainer);
         };
         renderQuestions().then(() => {
+            updateBatchSelectedCount();
             renderPaperDescription().then(() => {
                 renderTemporaryPromptUI();
                 updateCurrentQuestionHighlight();
@@ -11951,9 +12623,12 @@
     }
     async function exportHomework() {
         console.log('调用 exportHomework 函数');
+        if (!(await ensureCurrentTaskDataLoaded('导出 Word'))) {
+            return;
+        }
         let storedData = localStorage.getItem('answerData');
         if (!storedData) {
-            showNotification('未找到存储的数据，请先点击"获取答案"按钮。', {
+            showNotification('未找到存储的数据，请先获取题目。', {
                 type: 'error',
                 keywords: ['存储', '答案', '获取'],
                 animation: 'fadeSlide'
@@ -12654,9 +13329,12 @@
     }
     async function exportHomeworkMarkdown() {
         console.log('调用 exportHomeworkMarkdown 函数');
+        if (!(await ensureCurrentTaskDataLoaded('导出 Markdown'))) {
+            return;
+        }
         let storedData = localStorage.getItem('answerData');
         if (!storedData) {
-            showNotification('未找到存储的数据，请先点击"获取答案"按钮。', {
+            showNotification('未找到存储的数据，请先获取题目。', {
                 type: 'error',
                 keywords: ['存储', '答案', '获取'],
                 animation: 'fadeSlide'
@@ -13997,24 +14675,224 @@
     let modelListCache = {};
     function renderSimpleMarkdown(text) {
         if (!text) return '';
-        let html = text
+        const escapeHtmlStr = (str) => str
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;');
-        html = html.replace(/^### (.*?)$/gm, '<h4>$1</h4>')
-            .replace(/^## (.*?)$/gm, '<h3>$1</h3>')
-            .replace(/^# (.*?)$/gm, '<h2>$1</h2>');
-        html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-        html = html.replace(/^[*\-]\s+(.*?)$/gm, '<li>$1</li>');
-        html = html.replace(/(<li>.*?<\/li>\s*)+/gs, (match) => `<ul>${match}</ul>`);
-        html = html.replace(/^\d+\.\s+(.*?)$/gm, '<li>$1</li>');
-        html = html.replace(/(<li>.*?<\/li>\s*)+/gs, (match) => {
-            if (match.includes('<ul>')) return match;
-            return `<ol>${match}</ol>`;
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        const codeBlocks = [];
+        const mathBlocks = [];
+
+        // 1. 保护围栏代码块（逐行扫描，支持空代码块与流式未闭合代码块）
+        const rawLines = String(text).replace(/\r\n?/g, '\n').split('\n');
+        const linesWithoutCode = [];
+        for (let idx = 0; idx < rawLines.length; idx++) {
+            const fenceOpen = rawLines[idx].match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+            if (fenceOpen) {
+                const fenceChar = fenceOpen[1][0];
+                const fenceLen = fenceOpen[1].length;
+                const safeLang = fenceOpen[2].trim().replace(/[^a-zA-Z0-9_+-]/g, '');
+                const langAttr = safeLang ? ` class="language-${safeLang}"` : '';
+                const codeLines = [];
+                const closeRe = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*$`);
+                while (idx + 1 < rawLines.length) {
+                    idx++;
+                    if (closeRe.test(rawLines[idx])) break;
+                    codeLines.push(rawLines[idx]);
+                }
+                const blockIdx = codeBlocks.length;
+                codeBlocks.push(`<pre><code${langAttr}>${escapeHtmlStr(codeLines.join('\n'))}</code></pre>`);
+                linesWithoutCode.push(`\u0000CODEBLOCK_${blockIdx}\u0000`);
+            } else {
+                linesWithoutCode.push(rawLines[idx]);
+            }
+        }
+        let normalized = linesWithoutCode.join('\n');
+
+        // 2. 保护块级数学公式（$$...$$ 和 \[...\]）避免被列表/标题/加粗规则破坏
+        normalized = normalized.replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, (match) => {
+            const idx = mathBlocks.length;
+            mathBlocks.push(escapeHtmlStr(match));
+            return `\u0000MATHBLOCK_${idx}\u0000`;
         });
-        html = html.replace(/\n/g, '<br>');
-        html = html.replace(/<br>\s*<br>/g, '<br>');
-        html = html.replace(/^<br>|<br>$/g, '');
+
+        const renderInline = (line) => {
+            if (!line) return '';
+            const inlineCodes = [];
+            const inlineMaths = [];
+
+            let s = line.replace(/(`+)([\s\S]*?)\1/g, (m, ticks, code) => {
+                const idx = inlineCodes.length;
+                inlineCodes.push(`<code>${escapeHtmlStr(code)}</code>`);
+                return `\u0000ICODE_${idx}\u0000`;
+            });
+
+            s = s.replace(/\\\((.+?)\\\)|\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$/g, (m) => {
+                const idx = inlineMaths.length;
+                inlineMaths.push(escapeHtmlStr(m));
+                return `\u0000IMATH_${idx}\u0000`;
+            });
+
+            s = escapeHtmlStr(s);
+
+            s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => {
+                return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+            });
+            s = s.replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+            s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+            s = s.replace(/(^|[^\w\u4e00-\u9fa5])__([^_\n]+?)__(?=[^\w\u4e00-\u9fa5]|$)/g, '$1<strong>$2</strong>');
+            s = s.replace(/\*([^*\n]+?)\*/g, '<em>$1</em>');
+            s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+
+            s = s.replace(/\u0000IMATH_(\d+)\u0000/g, (_, idx) => inlineMaths[Number(idx)] || '');
+            s = s.replace(/\u0000ICODE_(\d+)\u0000/g, (_, idx) => inlineCodes[Number(idx)] || '');
+            return s;
+        };
+
+        const parseTableRow = (rowLine) => {
+            let trimmed = rowLine.trim();
+            if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+            if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+            return trimmed.split('|').map(cell => cell.trim());
+        };
+        const isTableSeparator = (sepLine, expectedCols) => {
+            const cells = parseTableRow(sepLine);
+            if (cells.length === 0 || (expectedCols && cells.length !== expectedCols)) return false;
+            return cells.every(c => /^:?-{3,}:?$/.test(c));
+        };
+
+        const lines = normalized.split('\n');
+        const out = [];
+        let i = 0;
+
+        while (i < lines.length) {
+            const line = lines[i];
+            const trimmed = line.trim();
+
+            if (!trimmed) {
+                i++;
+                continue;
+            }
+
+            if (/^\u0000CODEBLOCK_(\d+)\u0000$/.test(trimmed)) {
+                out.push(trimmed);
+                i++;
+                continue;
+            }
+
+            if (/^\u0000MATHBLOCK_(\d+)\u0000$/.test(trimmed)) {
+                out.push(`<p>${trimmed}</p>`);
+                i++;
+                continue;
+            }
+
+            const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+            if (headingMatch) {
+                const level = Math.min(5, headingMatch[1].length + 1);
+                out.push(`<h${level}>${renderInline(headingMatch[2])}</h${level}>`);
+                i++;
+                continue;
+            }
+
+            if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+                out.push('<hr>');
+                i++;
+                continue;
+            }
+
+            if (trimmed.startsWith('>')) {
+                const quoteLines = [];
+                while (i < lines.length && lines[i].trim().startsWith('>')) {
+                    quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+                    i++;
+                }
+                const quoteInner = quoteLines
+                    .map(ql => ql ? renderInline(ql) : '')
+                    .join('<br>');
+                out.push(`<blockquote>${quoteInner}</blockquote>`);
+                continue;
+            }
+
+            if (line.includes('|') && i + 1 < lines.length) {
+                const headerCells = parseTableRow(line);
+                if (headerCells.length >= 2 && isTableSeparator(lines[i + 1], headerCells.length)) {
+                    const ths = headerCells.map(c => `<th>${renderInline(c)}</th>`).join('');
+                    const bodyRows = [];
+                    i += 2;
+                    while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+                        const rowCells = parseTableRow(lines[i]);
+                        while (rowCells.length < headerCells.length) rowCells.push('');
+                        const tds = rowCells.slice(0, headerCells.length).map(c => `<td>${renderInline(c)}</td>`).join('');
+                        bodyRows.push(`<tr>${tds}</tr>`);
+                        i++;
+                    }
+                    out.push(`<table><thead><tr>${ths}</tr></thead><tbody>${bodyRows.join('')}</tbody></table>`);
+                    continue;
+                }
+            }
+
+            const listMatch = line.match(/^([ \t]*)([*\-+]|\d+\.)\s+(.*)$/);
+            if (listMatch) {
+                const stack = [];
+                const getIndent = (ws) => ws.replace(/\t/g, '    ').length;
+                while (i < lines.length) {
+                    const curMatch = lines[i].match(/^([ \t]*)([*\-+]|\d+\.)\s+(.*)$/);
+                    if (!curMatch) break;
+                    const indent = getIndent(curMatch[1]);
+                    const tag = /^\d+\.$/.test(curMatch[2]) ? 'ol' : 'ul';
+                    const content = renderInline(curMatch[3]);
+
+                    while (stack.length > 0 && indent < stack[stack.length - 1].indent) {
+                        const closed = stack.pop();
+                        out.push(`</li></${closed.tag}>`);
+                    }
+                    if (stack.length === 0) {
+                        stack.push({ tag, indent });
+                        out.push(`<${tag}><li>${content}`);
+                    } else if (indent > stack[stack.length - 1].indent) {
+                        stack.push({ tag, indent });
+                        out.push(`<${tag}><li>${content}`);
+                    } else if (tag !== stack[stack.length - 1].tag) {
+                        const closed = stack.pop();
+                        out.push(`</li></${closed.tag}>`);
+                        stack.push({ tag, indent });
+                        out.push(`<${tag}><li>${content}`);
+                    } else {
+                        out.push(`</li><li>${content}`);
+                    }
+                    i++;
+                }
+                while (stack.length > 0) {
+                    const closed = stack.pop();
+                    out.push(`</li></${closed.tag}>`);
+                }
+                continue;
+            }
+
+            const paraLines = [];
+            while (i < lines.length) {
+                const cur = lines[i];
+                const curTrim = cur.trim();
+                if (!curTrim) break;
+                if (/^\u0000CODEBLOCK_(\d+)\u0000$/.test(curTrim)) break;
+                if (/^\u0000MATHBLOCK_(\d+)\u0000$/.test(curTrim)) break;
+                if (/^#{1,6}\s+/.test(curTrim)) break;
+                if (/^(?:---+|\*\*\*+|___+)$/.test(curTrim)) break;
+                if (curTrim.startsWith('>')) break;
+                if (/^[ \t]*(?:[*\-+]|\d+\.)\s+/.test(cur)) break;
+                if (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1], parseTableRow(cur).length)) break;
+                paraLines.push(renderInline(cur));
+                i++;
+            }
+            if (paraLines.length > 0) {
+                out.push(`<p>${paraLines.join('<br>')}</p>`);
+            }
+        }
+
+        let html = out.join('');
+        html = html.replace(/\u0000MATHBLOCK_(\d+)\u0000/g, (_, idx) => mathBlocks[Number(idx)] || '');
+        html = html.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || '');
         return html;
     }
     class WebDavClient {
@@ -14142,11 +15020,13 @@
         const OPENAI_COMPATIBLE_PRESETS = [
             {
                 "id": "custom",
-                "name": "自定义...",
+                "name": "自定义 / 第三方中转站...",
                 "endpoint": "",
                 "domain": "openai.com",
                 "category": "Custom",
-                "notes": "手动输入任何兼容OpenAI接口的API地址。"
+                "notes": "手动输入任何兼容OpenAI接口的API地址或中转站域名。",
+                "defaultModel": "gpt-4o-mini",
+                "recommendedModels": ["gpt-4o-mini", "gpt-4o", "deepseek-chat", "claude-3-5-sonnet-latest"]
             },
             {
                 "id": "openai",
@@ -14154,7 +15034,10 @@
                 "endpoint": "https://api.openai.com/v1/chat/completions",
                 "domain": "openai.com",
                 "category": "Official",
-                "notes": "使用OpenAI官方接口。"
+                "notes": "使用OpenAI官方接口。",
+                "defaultModel": "gpt-4o-mini",
+                "recommendedModels": ["gpt-4o-mini", "gpt-4o", "o3-mini"],
+                "keyUrl": "https://platform.openai.com/api-keys"
             },
             {
                 "id": "siliconflow",
@@ -14162,7 +15045,10 @@
                 "endpoint": "https://api.siliconflow.cn/v1/chat/completions",
                 "domain": "siliconflow.cn",
                 "category": "Domestic",
-                "notes": "提供多种开源模型，非常推荐用于STT和Vision。"
+                "notes": "提供多种开源模型和免费额度，推荐日常答题、OCR与STT。",
+                "defaultModel": "Qwen/Qwen2.5-72B-Instruct",
+                "recommendedModels": ["Qwen/Qwen2.5-72B-Instruct", "deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-R1", "Qwen/Qwen2.5-VL-72B-Instruct"],
+                "keyUrl": "https://cloud.siliconflow.cn/account/ak"
             },
             {
                 "id": "deepseek",
@@ -14170,7 +15056,10 @@
                 "endpoint": "https://api.deepseek.com/v1/chat/completions",
                 "domain": "deepseek.com",
                 "category": "Domestic",
-                "notes": "国产顶尖模型，能力强，性价比高，支持RAG和复杂推理任务。"
+                "notes": "国产顶尖模型，性价比极高，支持推理模式(deepseek-reasoner)。",
+                "defaultModel": "deepseek-chat",
+                "recommendedModels": ["deepseek-chat", "deepseek-reasoner"],
+                "keyUrl": "https://platform.deepseek.com/api_keys"
             },
             {
                 "id": "glm",
@@ -14178,7 +15067,10 @@
                 "endpoint": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
                 "domain": "bigmodel.cn",
                 "category": "Domestic",
-                "notes": "清华系大模型，综合能力优秀，提供免费额度，适合学术和企业应用。"
+                "notes": "清华系大模型，提供免费 Flash 模型，适合直接上手。",
+                "defaultModel": "glm-4-flash",
+                "recommendedModels": ["glm-4-flash", "glm-4-plus", "glm-z1-flash"],
+                "keyUrl": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"
             },
             {
                 "id": "volcengine",
@@ -14186,7 +15078,10 @@
                 "endpoint": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
                 "domain": "volcengine.com",
                 "category": "Domestic",
-                "notes": "火山引擎是字节跳动旗下的云与AI服务平台，聚焦豆包大模型和AI云原生技术。"
+                "notes": "火山引擎是字节跳动旗下的云与AI服务平台，聚焦豆包大模型。",
+                "defaultModel": "",
+                "recommendedModels": [],
+                "keyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
             },
             {
                 "id": "stepfun",
@@ -14194,15 +15089,19 @@
                 "endpoint": "https://api.stepfun.com/v1/chat/completions",
                 "domain": "platform.stepfun.com",
                 "category": "Domestic",
-                "notes": "前微软团队打造，专注于超级智能体，提供免费额度，适合复杂任务。"
+                "notes": "提供免费额度，适合复杂任务。",
+                "defaultModel": "step-2-mini",
+                "recommendedModels": ["step-2-mini", "step-1-8k"]
             },
             {
                 "id": "ModelScope",
-                "name": "ModelScope 魔撘",
+                "name": "ModelScope 魔搭",
                 "endpoint": "https://api-inference.modelscope.cn/v1/chat/completions",
                 "domain": "modelscope.cn",
                 "category": "Domestic",
-                "notes": "模型社区，支持多种开源模型推理，适合开发者实验和研究。"
+                "notes": "阿里云魔搭社区，提供每日免费推理额度。",
+                "defaultModel": "Qwen/Qwen2.5-72B-Instruct",
+                "recommendedModels": ["Qwen/Qwen2.5-72B-Instruct", "deepseek-ai/DeepSeek-R1"]
             },
             {
                 "id": "groq",
@@ -14210,7 +15109,9 @@
                 "endpoint": "https://api.groq.com/openai/v1/chat/completions",
                 "domain": "groq.com",
                 "category": "International",
-                "notes": "以极高的响应速度著称，提供多种开源模型，适合低延迟场景。"
+                "notes": "以极高的响应速度著称，提供多种开源模型免费额度。",
+                "defaultModel": "llama-3.3-70b-versatile",
+                "recommendedModels": ["llama-3.3-70b-versatile", "qwen-qwq-32b"]
             },
             {
                 "id": "together",
@@ -14218,7 +15119,9 @@
                 "endpoint": "https://api.together.xyz/v1/chat/completions",
                 "domain": "together.ai",
                 "category": "International",
-                "notes": "大型模型托管平台，提供海量开源模型选择，价格有竞争力，适合开发者。"
+                "notes": "大型开源模型托管平台。",
+                "defaultModel": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "recommendedModels": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-R1"]
             },
             {
                 "id": "openrouter",
@@ -14226,7 +15129,10 @@
                 "endpoint": "https://openrouter.ai/api/v1/chat/completions",
                 "domain": "openrouter.ai",
                 "category": "Aggregator",
-                "notes": "模型中转，可通过一个API访问包括GPT、Claude在内的多种模型，简化集成。"
+                "notes": "模型聚合中转，一个Key访问GPT/Claude/Gemini/DeepSeek等。",
+                "defaultModel": "google/gemini-2.5-flash",
+                "recommendedModels": ["google/gemini-2.5-flash", "deepseek/deepseek-chat-v3-0324:free", "openai/gpt-4o-mini"],
+                "keyUrl": "https://openrouter.ai/keys"
             },
             {
                 "id": "xai",
@@ -14234,15 +15140,20 @@
                 "endpoint": "https://api.x.ai/v1/chat/completions",
                 "domain": "x.ai",
                 "category": "International",
-                "notes": "xAI提供的Grok模型，专注于加速科学发现，适合研究和复杂推理。"
+                "notes": "xAI 提供的 Grok 模型。",
+                "defaultModel": "grok-3-mini",
+                "recommendedModels": ["grok-3-mini", "grok-3"]
             },
             {
                 "id": "moonshot",
-                "name": "月之暗面 (Moonshot AI)",
+                "name": "月之暗面 (Kimi)",
                 "endpoint": "https://api.moonshot.cn/v1/chat/completions",
                 "domain": "moonshot.cn",
                 "category": "Domestic",
-                "notes": "国产新兴大模型，专注长文本处理和知识密集型任务，性价比高。"
+                "notes": "Kimi 大模型，专注长文本处理和中文理解。",
+                "defaultModel": "kimi-k2-0905-preview",
+                "recommendedModels": ["kimi-k2-0905-preview", "moonshot-v1-8k", "moonshot-v1-32k"],
+                "keyUrl": "https://platform.moonshot.cn/console/api-keys"
             },
             {
                 "id": "alibaba",
@@ -14250,7 +15161,10 @@
                 "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
                 "domain": "aliyun.com",
                 "category": "Domestic",
-                "notes": "阿里巴巴旗下大模型，支持多模态输入，适合企业级应用，提供免费试用。"
+                "notes": "阿里云百炼通义千问，新人有免费额度，中文和理科题目表现稳定。",
+                "defaultModel": "qwen-plus",
+                "recommendedModels": ["qwen-plus", "qwen-max", "qwen-turbo", "qwq-plus"],
+                "keyUrl": "https://bailian.console.aliyun.com/?apiKey=1"
             },
             {
                 "id": "cerebras",
@@ -14258,7 +15172,9 @@
                 "endpoint": "https://api.cerebras.ai/v1/chat/completions",
                 "domain": "cerebras.ai",
                 "category": "International",
-                "notes": "以极高的推理速度著称，采用专门的晶圆级引擎（WSE），适合对延迟极其敏感的任务。"
+                "notes": "推理速度极快，提供免费额度。",
+                "defaultModel": "llama-3.3-70b",
+                "recommendedModels": ["llama-3.3-70b", "qwen-3-32b"]
             },
             {
                 "id": "tencent",
@@ -14266,7 +15182,9 @@
                 "endpoint": "https://api.hunyuan.cloud.tencent.com/v1/chat/completions",
                 "domain": "cloud.tencent.com",
                 "category": "Domestic",
-                "notes": "腾讯自研大模型，专注于中文场景，适合企业级和多模态任务。"
+                "notes": "腾讯自研大模型，提供免费额度。",
+                "defaultModel": "hunyuan-turbos-latest",
+                "recommendedModels": ["hunyuan-turbos-latest", "hunyuan-t1-latest"]
             },
             {
                 "id": "yi",
@@ -14274,9 +15192,52 @@
                 "endpoint": "https://api.lingyiwanwu.com/v1/chat/completions",
                 "domain": "lingyiwanwu.com",
                 "category": "Domestic",
-                "notes": "国产开源大模型，性能强劲，适合开发者社区和定制化需求。"
+                "notes": "零一万物 Yi 系列大模型。",
+                "defaultModel": "yi-lightning",
+                "recommendedModels": ["yi-lightning"]
             }
         ];
+        const PROVIDER_QUICK_META = {
+            default: {
+                name: '小雅内置 AI',
+                endpoint: '',
+                defaultModel: '',
+                recommendedModels: [],
+                notes: '免配置直接使用（需在课程作业页面内使用），适合零配置快速上手。'
+            },
+            gemini: {
+                name: 'Google Gemini',
+                endpoint: 'https://generativelanguage.googleapis.com',
+                defaultModel: 'gemini-2.5-flash',
+                recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+                keyUrl: 'https://aistudio.google.com/apikey',
+                notes: '原生支持图片、音频与视频理解，推荐配合科学上网或反代地址使用。'
+            },
+            anthropic: {
+                name: 'Anthropic Claude',
+                endpoint: 'https://api.anthropic.com/v1/messages',
+                defaultModel: 'claude-3-7-sonnet-latest',
+                recommendedModels: ['claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+                keyUrl: 'https://console.anthropic.com/settings/keys',
+                notes: 'Claude 官方格式接口；若使用兼容中转站，也可以在“自定义”中用 OpenAI 格式接入。'
+            },
+            azure: {
+                name: 'Azure OpenAI',
+                endpoint: '',
+                defaultModel: '',
+                recommendedModels: ['gpt-4o', 'gpt-4o-mini'],
+                notes: '需填写 Azure 部署完整地址与 API Version。'
+            }
+        };
+        const ALL_KNOWN_DEFAULT_ENDPOINTS = new Set([
+            ...OPENAI_COMPATIBLE_PRESETS.map(p => p.endpoint).filter(Boolean),
+            PROVIDER_QUICK_META.gemini.endpoint,
+            PROVIDER_QUICK_META.anthropic.endpoint
+        ]);
+        const ALL_KNOWN_DEFAULT_MODELS = new Set([
+            ...OPENAI_COMPATIBLE_PRESETS.flatMap(p => [p.defaultModel, ...(p.recommendedModels || [])]).filter(Boolean),
+            ...Object.values(PROVIDER_QUICK_META).flatMap(m => [m.defaultModel, ...(m.recommendedModels || [])]).filter(Boolean)
+        ]);
         function getFormConfig() {
             const selectedProvider = inputElements['ai-provider'].getValue();
             const selectedPresetId = (selectedProvider === 'openai') ? inputElements['openai-preset'].getValue() : 'custom';
@@ -15319,15 +16280,15 @@
         `;
         const modal = document.createElement('div');
         modal.style.cssText = `
-            background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
-            padding: 32px 40px;
+            background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+            padding: 26px 32px;
             border-radius: 20px;
-            width: 650px;
+            width: 720px;
             max-width: 95%;
             box-shadow: 0 25px 50px rgba(0, 0, 0, 0.18), 0 0 25px rgba(0,0,0,0.12);
             transform: scale(0.95) translateY(15px);
             opacity: 0;
-            transition: all 0.5s cubic-bezier(0.19, 1, 0.22, 1);
+            transition: all 0.4s cubic-bezier(0.19, 1, 0.22, 1);
             position: relative;
             max-height: 90vh;
             display: flex;
@@ -15336,7 +16297,7 @@
         `;
         const title = document.createElement('h2');
         title.innerHTML = `
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 12px; color: #4f46e5;">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 10px; color: #4f46e5;">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
                 <line x1="12" y1="19" x2="12" y2="23"></line>
@@ -15345,34 +16306,30 @@
         `;
         title.style.cssText = `
             margin-top: 0;
-            margin-bottom: 35px;
+            margin-bottom: 16px;
             text-align: center;
             color: #1f2937;
-            font-size: 26px;
+            font-size: 23px;
             font-weight: 700;
             display: flex;
             align-items: center;
             justify-content: center;
             position: relative;
         `;
-        const titleUnderline = document.createElement('div');
-        titleUnderline.style.cssText = `
-            position: absolute;
-            bottom: -12px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 80px;
-            height: 3px;
-            background: linear-gradient(to right, #6366f1, #8b5cf6);
-            border-radius: 3px;
-        `;
-        title.appendChild(titleUnderline);
+        const tabBar = document.createElement('div');
+        tabBar.className = 'ai-settings-tabs';
+        const tabsDef = [
+            { id: 'quick', label: '🚀 快速配置' },
+            { id: 'media', label: '🖼️ 识图 / 音视频' },
+            { id: 'advanced', label: '⚙️ 高级 / 提示词' },
+            { id: 'backup', label: '☁️ 备份 / 同步' }
+        ];
         const form = document.createElement('div');
         form.style.cssText = `
             overflow-y: auto;
-            padding-right: 18px;
-            padding-left: 18px;
-            margin-bottom: 25px;
+            padding-right: 10px;
+            padding-left: 6px;
+            margin-bottom: 16px;
             flex-grow: 1;
             scrollbar-width: thin;
             scrollbar-color: #cbd5e1 #f1f5f9;
@@ -15722,6 +16679,306 @@
                 .capability-badge.media {
                     background-color: #e0e7ff;
                     color: #4338ca;
+                }
+                .ai-settings-tabs {
+                    display: flex;
+                    gap: 8px;
+                    padding: 5px;
+                    background: #f1f5f9;
+                    border-radius: 12px;
+                    margin-bottom: 16px;
+                    flex-shrink: 0;
+                }
+                .ai-settings-tab-btn {
+                    flex: 1;
+                    padding: 9px 10px;
+                    border: none;
+                    background: transparent;
+                    border-radius: 8px;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    color: #64748b;
+                    cursor: pointer;
+                    transition: all 0.2s ease;
+                    white-space: nowrap;
+                }
+                .ai-settings-tab-btn:hover {
+                    color: #334155;
+                    background: rgba(255, 255, 255, 0.6);
+                }
+                .ai-settings-tab-btn.active {
+                    background: #ffffff;
+                    color: #4f46e5;
+                    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+                }
+                @keyframes aiTabFadeSlide {
+                    from { opacity: 0; transform: translateY(6px); }
+                    to { opacity: 1; transform: translateY(0); }
+                }
+                .ai-tab-panel {
+                    display: none;
+                }
+                .ai-tab-panel.active {
+                    display: block;
+                    animation: aiTabFadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+                }
+                .quick-status-banner {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                    padding: 12px 16px;
+                    border-radius: 12px;
+                    background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%);
+                    border: 1px solid #c7d2fe;
+                    margin-bottom: 18px;
+                    font-size: 13.5px;
+                    color: #312e81;
+                }
+                .quick-status-badge {
+                    padding: 4px 10px;
+                    border-radius: 999px;
+                    font-size: 12px;
+                    font-weight: 600;
+                    white-space: nowrap;
+                }
+                .quick-status-badge.ready {
+                    background: #dcfce7;
+                    color: #166534;
+                }
+                .quick-status-badge.pending {
+                    background: #fef3c7;
+                    color: #92400e;
+                }
+                .quick-step-card {
+                    background: #ffffff;
+                    border: 1px solid #e5e7eb;
+                    border-radius: 14px;
+                    padding: 16px 18px;
+                    margin-bottom: 16px;
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+                }
+                .quick-step-header {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                    margin-bottom: 12px;
+                    font-size: 15px;
+                    font-weight: 700;
+                    color: #1f2937;
+                }
+                .quick-step-num {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 50%;
+                    background: linear-gradient(135deg, #6366f1, #4f46e5);
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 700;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    flex-shrink: 0;
+                }
+                .quick-provider-grid {
+                    display: grid;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 10px;
+                }
+                @media (max-width: 600px) {
+                    .quick-provider-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+                }
+                .quick-provider-card {
+                    border: 1.5px solid #e5e7eb;
+                    border-radius: 11px;
+                    padding: 10px 10px;
+                    background: #f9fafb;
+                    cursor: pointer;
+                    transition: all 0.2s ease;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 4px;
+                    text-align: left;
+                }
+                .quick-provider-card:hover {
+                    border-color: #a5b4fc;
+                    background: #ffffff;
+                    transform: translateY(-1px);
+                }
+                .quick-provider-card.active {
+                    border-color: #4f46e5;
+                    background: #eef2ff;
+                    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+                }
+                .quick-provider-title {
+                    font-size: 13.5px;
+                    font-weight: 700;
+                    color: #1f2937;
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                }
+                .quick-provider-tag {
+                    font-size: 11px;
+                    color: #6b7280;
+                    line-height: 1.3;
+                }
+                .quick-provider-card.active .quick-provider-tag {
+                    color: #4338ca;
+                }
+                .xiaoya-mode-grid {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 10px;
+                    margin-top: 12px;
+                }
+                .xiaoya-mode-card {
+                    border: 1.5px solid #e5e7eb;
+                    border-radius: 10px;
+                    padding: 12px 14px;
+                    background: #f9fafb;
+                    cursor: pointer;
+                    transition: all 0.2s ease;
+                }
+                .xiaoya-mode-card:hover {
+                    border-color: #a5b4fc;
+                    background: #ffffff;
+                }
+                .xiaoya-mode-card.active {
+                    border-color: #4f46e5;
+                    background: #eef2ff;
+                    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+                }
+                .quick-key-row {
+                    display: flex;
+                    gap: 8px;
+                    align-items: center;
+                }
+                .quick-key-row input {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .quick-icon-btn {
+                    padding: 11px 13px;
+                    border: 1px solid #d1d5db;
+                    border-radius: 10px;
+                    background: #f9fafb;
+                    color: #374151;
+                    cursor: pointer;
+                    font-size: 13px;
+                    font-weight: 600;
+                    white-space: nowrap;
+                    transition: all 0.2s ease;
+                }
+                .quick-icon-btn:hover {
+                    background: #eef2ff;
+                    border-color: #a5b4fc;
+                    color: #4338ca;
+                }
+                .quick-hint-line {
+                    margin-top: 8px;
+                    font-size: 12.5px;
+                    color: #6b7280;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    flex-wrap: wrap;
+                    gap: 8px;
+                }
+                .quick-hint-line a {
+                    color: #4f46e5;
+                    text-decoration: none;
+                    font-weight: 600;
+                }
+                .quick-hint-line a:hover {
+                    text-decoration: underline;
+                }
+                .quick-endpoint-bar {
+                    margin-top: 12px;
+                    padding: 9px 12px;
+                    border-radius: 9px;
+                    background: #f0fdf4;
+                    border: 1px solid #bbf7d0;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 10px;
+                    font-size: 12.5px;
+                    color: #166534;
+                }
+                .quick-link-btn {
+                    background: none;
+                    border: none;
+                    color: #4f46e5;
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    padding: 2px 4px;
+                    text-decoration: underline;
+                }
+                .quick-model-chips {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 8px;
+                    margin-bottom: 10px;
+                }
+                .quick-model-chip {
+                    padding: 6px 12px;
+                    border-radius: 999px;
+                    border: 1px solid #d1d5db;
+                    background: #f9fafb;
+                    color: #374151;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    cursor: pointer;
+                    transition: all 0.18s ease;
+                }
+                .quick-model-chip:hover {
+                    border-color: #818cf8;
+                    background: #eef2ff;
+                    color: #4338ca;
+                }
+                .quick-model-chip.active {
+                    border-color: #4f46e5;
+                    background: #4f46e5;
+                    color: #ffffff;
+                }
+                .quick-model-row {
+                    display: flex;
+                    gap: 10px;
+                    align-items: stretch;
+                }
+                .quick-model-row .custom-select-wrapper {
+                    flex: 1;
+                    min-width: 0;
+                }
+                .quick-test-result {
+                    margin-top: 12px;
+                    padding: 10px 14px;
+                    border-radius: 10px;
+                    font-size: 13px;
+                    line-height: 1.5;
+                    display: none;
+                }
+                .quick-test-result.success {
+                    display: block;
+                    background: #ecfdf5;
+                    border: 1px solid #a7f3d0;
+                    color: #065f46;
+                }
+                .quick-test-result.error {
+                    display: block;
+                    background: #fef2f2;
+                    border: 1px solid #fecaca;
+                    color: #991b1b;
+                }
+                .quick-test-result.info {
+                    display: block;
+                    background: #eef2ff;
+                    border: 1px solid #c7d2fe;
+                    color: #3730a3;
                 }
             </style>
         `;
@@ -16134,331 +17391,185 @@
         };
         let customPrompts = JSON.parse(localStorage.getItem('aiCustomPrompts') || '{}');
         const inputElements = {};
-        fields.forEach(field => {
-            if (field.sectionTitle) {
-                const sectionHeader = document.createElement('div');
-                sectionHeader.style.cssText = `
-                    margin-top: 35px;
-                    margin-bottom: 20px;
-                    padding: 12px 20px;
-                    background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%);
-                    border-left: 4px solid #6366f1;
-                    border-radius: 8px;
-                    font-size: 16px;
-                    font-weight: 600;
-                    color: #4f46e5;
-                    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.1);
-                `;
-                sectionHeader.textContent = field.sectionTitle;
-                form.appendChild(sectionHeader);
-            }
-            if (field.id === 'vision-provider') {
-                const visionHelp = createHelpBox(
-                    'vision-help',
-                    '如何配置图像处理功能？',
-                    `
-                    <p>这个高级功能允许你将 <strong>图像识别 (Vision)</strong> 和 <strong>文本推理 (LLM)</strong> 分开处理，实现“专业的事交给专业的模型”。</p>
-                    <p style="color: #ef4444; font-weight: bold;">注意：小雅 AI 不支持识图，如需识别图片请使用独立配置！</p>
-                    <ul style="margin: 10px 0; padding-left: 20px; line-height: 1.7;">
-                        <li><strong>默认选项:</strong> 使用主 AI 模型的视觉能力，简单直接。</li>
-                        <li><strong>独立配置:</strong> 指定一个专门的视觉模型处理图片，再将结果交给主 AI 模型进行答题。</li>
-                    </ul>
-                    <p><strong>优势:</strong> 可以组合使用不同模型的优点，例如用最强的视觉模型识图，用最经济的文本模型推理，从而实现<strong>成本和效果的最佳平衡</strong>。</p>
-                    <p style="margin-top: 15px;"><strong>免费方案推荐 - SiliconFlow + DeepSeek-OCR:</strong></p>
-                    <p style="font-size: 12px; color: #6b7280; font-style: italic; margin-top: -10px; margin-bottom: 10px;">(注：此为免费方案推荐，无任何商业合作，纯粹因其免费且好用)</p>
-                    <p style="font-size: 13px; color: #555; margin-top: -8px;">这是由深度求索（DeepSeek AI）推出的一个视觉语言模型，性能强大且限免。</p>
-                    <ul style="margin: 10px 0; padding-left: 20px; font-family: 'Courier New', Courier, monospace; font-size: 13px; background-color: #f3f4f6; padding: 10px 15px 10px 30px; border-radius: 8px;">
-                        <li><strong>Vision Provider:</strong> 选 "独立的 OpenAI / 兼容接口"</li>
-                        <li><strong>Vision Endpoint:</strong> <code>https://api.siliconflow.cn/v1/chat/completions</code></li>
-                        <li><strong>Vision API Key:</strong> 填入你在 SiliconFlow 获取的 Key</li>
-                        <li><strong>Vision Model ID:</strong> <code>deepseek-ai/DeepSeek-OCR</code></li>
-                    </ul>
-                    <p><strong>工作流程示例:</strong> 当你配置好以上视觉模型，并将主AI设置为小雅AI后，脚本处理图片题时会：</p>
-                    <ol style="margin: 10px 0; padding-left: 20px; line-height: 1.7; font-size: 13px;">
-                        <li><strong>第一步 (视觉):</strong> 将题目图片发送给 SiliconFlow 平台上的 DeepSeek-OCR 模型进行识别。</li>
-                        <li><strong>第二步 (推理):</strong> 将 DeepSeek-OCR 返回的图片描述文本，与原题目的其他文字信息整合，再发送给小雅 AI 进行最终的答题推理。</li>
-                    </ol>
-                    `
-                );
-                form.appendChild(visionHelp);
-            }
-            if (field.id === 'stt-provider') {
-                const sttHelp = createHelpBox(
-                    'stt-help',
-                    '如何配置媒体处理 (音频/视频)？',
-                    `
-                    <p>脚本现在支持两种先进的媒体处理模式，以应对包含音频或视频的题目：</p>
-                    <h4 style="margin: 20px 0 10px 0; color: #1e3a8a; font-size: 15px;">模式一：原生媒体理解 (推荐)</h4>
-                    <p style="font-size: 13px; color: #555; margin-top: -8px;">当你的主AI模型足够强大时（目前主要是 <strong>Google Gemini 2.5+</strong> 系列），脚本可以直接将整个音频或视频文件发送给AI进行一体化分析。这是<strong>效果最好、信息最全</strong>的方式。</p>
-                    <ul style="margin: 10px 0; padding-left: 20px; line-height: 1.7; font-size: 13.5px;">
-                        <li><strong>配置：</strong>
-                            <ol style="padding-left: 20px; margin-top: 5px;">
-                                <li>在“AI提供商”中选择 <code>Google Gemini</code>。</li>
-                                <li>下方的“媒体处理模式”会自动出现，选择 <code>原生媒体理解</code>。</li>
-                                <li>(可选) 对于视频题，你可以决定是否勾选“<strong>同时分析视频画面</strong>”。勾选会提供最全面的分析，但会消耗更多Token；不勾选则只会分析音轨。</li>
-                            </ol>
-                        </li>
-                    </ul>
-                    <h4 style="margin: 20px 0 10px 0; color: #1e3a8a; font-size: 15px;">模式二：独立STT服务 (兼容模式)</h4>
-                    <p style="font-size: 13px; color: #555; margin-top: -8px;">当你的主AI模型不支持直接处理音频（如大多数OpenAI、Claude模型），或你希望使用专门的语音转文本服务时，此模式是最佳选择。它会先将音频/音轨转录成文字，再将文字交给主AI作答。</p>
-                    <ul style="margin: 10px 0; padding-left: 20px; line-height: 1.7; font-size: 13.5px;">
-                        <li><strong>配置：</strong>
-                            <ol style="padding-left: 20px; margin-top: 5px;">
-                                <li>在“媒体处理模式”中选择 <code>独立STT转录</code>。</li>
-                                <li>勾选“<strong>启用独立STT服务</strong>”。</li>
-                                <li>填写下方出现的 STT 提供商、API地址、Key和模型ID。</li>
-                            </ol>
-                        </li>
-                    </ul>
-                    <p style="margin-top: 25px;"><strong>免费方案推荐 (独立STT模式) - SiliconFlow:</strong></p>
-                    <p style="font-size: 12px; color: #6b7280; font-style: italic; margin-top: -10px; margin-bottom: 10px;">(注：此为免费方案推荐，无任何商业合作，纯粹因其免费且好用)</p>
-                    <ul style="margin: 10px 0; padding-left: 20px; font-family: 'Courier New', Courier, monospace; font-size: 13px; background-color: #f3f4f6; padding: 10px 15px 10px 30px; border-radius: 8px;">
-                        <li><strong>STT Provider:</strong> 选 "OpenAI Whisper / 兼容接口"</li>
-                        <li><strong>STT Endpoint:</strong> <code>https://api.siliconflow.cn/v1/audio/transcriptions</code></li>
-                        <li><strong>STT API Key:</strong> 填入你在 SiliconFlow 获取的 Key</li>
-                        <li><strong>STT Model ID:</strong> 推荐 <code>FunAudioLLM/SenseVoiceSmall</code> (速度快) 或 <code>TeleAI/TeleSpeechASR</code> (方言识别强)</li>
-                    </ul>
-                    `
-                );
-                form.appendChild(sttHelp);
-            }
-            const group = document.createElement('div');
-            group.className = 'form-group';
-            group.dataset.dependsOn = field.dependsOn ? JSON.stringify(field.dependsOn) : '';
-            const label = document.createElement('label');
-            label.textContent = field.label;
-            label.htmlFor = field.id;
-            let input;
-            if (field.type === 'custom-select') {
-                const onValueChange = (newValue) => {
-                    if (field.id === 'ai-provider') {
-                        if (newValue !== 'openai') {
-                            inputElements['openai-preset'].setValue('custom');
-                        }
-                        const audioModeSelect = inputElements['audio-processing-mode'];
-                        if (audioModeSelect) {
-                            const currentAudioMode = audioModeSelect.getValue();
-                            let newOptions, newDefaultValue;
-                            if (newValue === 'gemini') {
-                                newOptions = [
-                                    { value: 'main_model', text: '原生媒体理解 (直接分析文件)', domain: null },
-                                    { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
-                                ];
-                                newDefaultValue = ['main_model', 'independent_stt'].includes(currentAudioMode) ? currentAudioMode : 'main_model';
-                            } else {
-                                newOptions = [
-                                    { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
-                                ];
-                                newDefaultValue = 'independent_stt';
-                            }
-                            audioModeSelect.setOptions(newOptions, newDefaultValue);
-                            const changeEvent = new Event('change', { bubbles: true });
-                            audioModeSelect.dispatchEvent(changeEvent);
-                        }
-                    } else if (field.id === 'openai-preset') {
-                        const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === newValue);
-                        if (preset) {
-                            inputElements['ai-endpoint'].value = preset.endpoint;
-                            inputElements['ai-endpoint'].dispatchEvent(new Event('input'));
-                        }
-                    } else if (field.id === 'audio-processing-mode') {
-                        updateFieldVisibility();
-                    }
-                    updateFieldVisibility();
-                    updateUrlPreview();
-                };
-                if (field.id === 'ai-model' || field.id === 'vision-model') {
-                    const initialModelId = field.value;
-                    if (initialModelId) {
-                        const cachedModelsDev = modelsDevCache;
-                        const { logo, capabilities } = getModelMetadata(initialModelId, cachedModelsDev);
-                        if (logo || capabilities.length > 0) {
-                            if (!field.options) field.options = [];
-                            const existingOpt = field.options.find(o => o.value === initialModelId);
-                            if (existingOpt) {
-                                existingOpt.logo = logo;
-                                existingOpt.capabilities = capabilities;
-                            } else {
-                                field.options.push({
-                                    value: initialModelId,
-                                    text: initialModelId,
-                                    logo: logo,
-                                    capabilities: capabilities
-                                });
-                            }
-                        }
-                    }
-                }
-                input = createCustomSelect(field, field.value, onValueChange);
-                group.appendChild(input);
-                if (field.id === 'audio-processing-mode') {
-                    input.addEventListener('change', onValueChange);
-                }
-            } else if (field.type === 'select') {
-                input = document.createElement('select');
-                field.options.forEach(opt => {
-                    const option = document.createElement('option');
-                    option.value = opt.value;
-                    option.textContent = opt.text;
-                    if (opt.value === field.value) option.selected = true;
-                    input.appendChild(option);
-                });
-                input.onchange = () => updateFieldVisibility();
-                group.appendChild(input);
-            } else if (field.type === 'range') {
-                const rangeGroup = document.createElement('div');
-                rangeGroup.className = 'range-group';
-                input = document.createElement('input');
-                input.type = 'range';
-                input.min = field.min;
-                input.max = field.max;
-                input.step = field.step;
-                input.value = field.value;
-                const valueDisplay = document.createElement('span');
-                valueDisplay.className = 'range-value';
-                valueDisplay.textContent = parseFloat(input.value).toFixed(1);
-                input.oninput = () => {
-                    valueDisplay.textContent = parseFloat(input.value).toFixed(1);
-                };
-                rangeGroup.appendChild(input);
-                rangeGroup.appendChild(valueDisplay);
-                group.appendChild(label);
-                group.appendChild(rangeGroup);
-                form.appendChild(group);
-                inputElements[field.id] = input;
-                return;
-            } else if (field.type === 'checkbox') {
-                input = document.createElement('input');
-                input.type = 'checkbox';
-                input.checked = field.value;
-                input.style.width = '20px';
-                input.style.height = '20px';
-                input.style.marginRight = '10px';
-                input.style.verticalAlign = 'middle';
-                const checkboxLabel = document.createElement('span');
-                if (field.id === 'ai-vision-enabled') {
-                    checkboxLabel.innerHTML = '勾选后，AI 将能够识别题目或选项中的图片内容。<strong>请确保模型支持<span style="color: #047857;">视觉</span>。</strong>';
-                } else if (field.id === 'gemini-thinking-enabled') {
-                    checkboxLabel.innerHTML = '勾选后，将实时输出思考总结。<strong style="color: #4f46e5;">可用于 2.5 系列模型。</strong>';
-                } else if (field.id === 'gemini-analyze-video-frames-enabled') {
-                    checkboxLabel.innerHTML = '勾选后，AI 将分析视频的关键画面内容，提升理解效果。<strong style="color: #c026d3;">消耗Token较多，请确保模型支持<span style="color: #4338ca">媒体</span>。</strong>';
-                } else if (field.id === 'stt-enabled') {
-                    checkboxLabel.innerHTML = '勾选后，启用独立的语音识别功能。';
-                } else if (field.id === 'stt-video-enabled') {
-                    checkboxLabel.innerHTML = '勾选后，将自动提取视频中的音轨进行转录。<strong style="color: #c026d3;">这会消耗更多资源和时间。</strong>';
-                } else if (field.id === 'ai-disable-correction') {
-                    checkboxLabel.innerHTML = '强制使用填写的地址，不进行任何自动修改。';
-                } else if (field.id === 'ai-disable-max-tokens') {
-                    checkboxLabel.innerHTML = '勾选后将不发送 max_tokens 参数，某些 API 可能不支持。';
-                } else if (field.id === 'ai-auto-scroll') {
-                    checkboxLabel.innerHTML = '勾选后，在进行 AI 批量处理时，视图会自动滚动到正在处理的题目，方便实时监控 AI 输出和思考过程。';
-                }
-                checkboxLabel.style.verticalAlign = 'middle';
-                checkboxLabel.style.fontSize = '13px';
-                checkboxLabel.style.color = '#555';
-                const checkboxContainer = document.createElement('div');
-                checkboxContainer.style.display = 'flex';
-                checkboxContainer.style.alignItems = 'center';
-                checkboxContainer.appendChild(input);
-                checkboxContainer.appendChild(checkboxLabel);
-                group.appendChild(label);
-                group.appendChild(checkboxContainer);
-                form.appendChild(group);
-                inputElements[field.id] = input;
-                return;
-            } else if (field.type === 'number') {
-                input = document.createElement('input');
-                input.type = 'number';
-                input.min = field.min;
-                input.max = field.max;
-                input.step = field.step;
-                input.placeholder = field.placeholder || '';
-                input.value = field.value;
-            } else {
-                input = document.createElement('input');
-                input.type = field.type;
-                input.placeholder = field.placeholder || '';
-                input.value = field.value;
-            }
-            input.id = field.id;
-            group.appendChild(label);
-            if (field.hasFetchButton) {
-                const inputContainer = document.createElement('div');
-                inputContainer.style.display = 'flex';
-                inputContainer.style.gap = '10px';
-                inputContainer.style.alignItems = 'center';
-                input.style.flexGrow = '1';
-                inputContainer.appendChild(input);
-                const fetchButton = document.createElement('button');
-                fetchButton.innerHTML = `
-                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: middle; margin-right: 4px;">
-                       <polyline points="23 4 23 10 17 10"></polyline>
-                       <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                   </svg>获取`;
-                fetchButton.type = 'button';
-                fetchButton.style.cssText = `
-                   padding: 8px 12px; background-color: #e5e7eb; color: #374151; border: 1px solid #d1d5db;
-                   border-radius: 6px; cursor: pointer; font-size: 13px; transition: all 0.2s; display: inline-flex; align-items: center;
-               `;
-                fetchButton.onmouseover = () => { fetchButton.style.backgroundColor = '#d1d5db'; };
-                fetchButton.onmouseout = () => { fetchButton.style.backgroundColor = '#e5e7eb'; };
-                fetchButton.onclick = () => fetchModelsAndPopulateDropdown(field.id);
-                inputContainer.appendChild(fetchButton);
-                group.appendChild(inputContainer);
-                const modelSearchInput = document.createElement('input');
-                modelSearchInput.type = 'text';
-                modelSearchInput.id = `${field.id}-search`;
-                modelSearchInput.placeholder = '搜索模型...';
-                modelSearchInput.style.marginTop = '8px';
-                modelSearchInput.style.display = 'none';
-                modelSearchInput.style.width = 'calc(100% - 30px)';
-                modelSearchInput.style.padding = '8px 12px';
-                modelSearchInput.style.border = '1px solid #d1d5db';
-                modelSearchInput.style.borderRadius = '6px';
-                modelSearchInput.style.fontSize = '13px';
-                const modelSelect = document.createElement('select');
-                modelSelect.id = `${field.id}-select`;
-                modelSelect.style.marginTop = '8px';
-                modelSelect.style.display = 'none';
-                modelSelect.innerHTML = '<option value="">-- 选择一个模型 --</option>';
-                modelSelect.onchange = () => {
-                    if (modelSelect.value) {
-                        input.value = modelSelect.value;
-                    }
-                };
-                modelSearchInput.oninput = () => {
-                    const searchTerm = modelSearchInput.value.toLowerCase();
-                    let firstVisibleOption = null;
-                    for (let i = 0; i < modelSelect.options.length; i++) {
-                        const option = modelSelect.options[i];
-                        if (option.value === "") {
-                            option.style.display = '';
-                            continue;
-                        }
-                        const optionText = option.textContent.toLowerCase();
-                        const isVisible = optionText.includes(searchTerm);
-                        option.style.display = isVisible ? '' : 'none';
-                        if (isVisible && !firstVisibleOption) {
-                            firstVisibleOption = option;
-                        }
-                    }
-                };
-                group.appendChild(modelSearchInput);
-                group.appendChild(modelSelect);
-                inputElements[`${field.id}-search`] = modelSearchInput;
-                inputElements[`${field.id}-select`] = modelSelect;
-            } else {
-                group.appendChild(input);
-            }
-            form.appendChild(group);
-            inputElements[field.id] = input;
+        const tabPanels = {};
+        const tabButtons = {};
+        const switchTab = (tabId) => {
+            Object.keys(tabPanels).forEach(id => {
+                const isActive = id === tabId;
+                tabPanels[id].classList.toggle('active', isActive);
+                tabButtons[id].classList.toggle('active', isActive);
+            });
+        };
+        tabsDef.forEach((t, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `ai-settings-tab-btn${idx === 0 ? ' active' : ''}`;
+            btn.textContent = t.label;
+            btn.onclick = () => switchTab(t.id);
+            tabBar.appendChild(btn);
+            tabButtons[t.id] = btn;
+
+            const panel = document.createElement('div');
+            panel.className = `ai-tab-panel${idx === 0 ? ' active' : ''}`;
+            form.appendChild(panel);
+            tabPanels[t.id] = panel;
         });
-        const advancedDetails = document.createElement('details');
-        const advancedSummary = document.createElement('summary');
-        advancedSummary.textContent = '高级设置';
-        advancedDetails.appendChild(advancedSummary);
+
+        const quickTab = tabPanels.quick;
+        const mediaTab = tabPanels.media;
+        const advancedTab = tabPanels.advanced;
+        const backupTab = tabPanels.backup;
+
+        const statusBanner = document.createElement('div');
+        statusBanner.className = 'quick-status-banner';
+        statusBanner.innerHTML = `
+            <div class="quick-status-text">当前状态加载中...</div>
+            <span class="quick-status-badge ready">已就绪</span>
+        `;
+        quickTab.appendChild(statusBanner);
+
+        const step1Card = document.createElement('div');
+        step1Card.className = 'quick-step-card';
+        step1Card.innerHTML = `
+            <div class="quick-step-header">
+                <span class="quick-step-num">1</span>
+                <span>选择你想用的 AI（点一下就行）</span>
+            </div>
+        `;
+        const quickCardsGrid = document.createElement('div');
+        quickCardsGrid.className = 'quick-provider-grid';
+        const QUICK_CARDS = [
+            { id: 'default', title: '🧠 小雅内置 AI', tag: '免配置 · 仅限纯文本题', provider: 'default', preset: 'custom' },
+            { id: 'deepseek', title: '🐋 DeepSeek', tag: '高性价比 · 推理强', provider: 'openai', preset: 'deepseek' },
+            { id: 'siliconflow', title: '⚡ 硅基流动', tag: '注册送额度 · 模型全', provider: 'openai', preset: 'siliconflow' },
+            { id: 'gemini', title: '✨ Gemini', tag: '支持识图/音视频', provider: 'gemini', preset: 'custom' },
+            { id: 'alibaba', title: '🌐 通义千问', tag: '阿里云 · 新人免费', provider: 'openai', preset: 'alibaba' },
+            { id: 'glm', title: '📘 智谱 GLM', tag: 'Flash 免费可用', provider: 'openai', preset: 'glm' },
+            { id: 'moonshot', title: '🌙 Kimi', tag: '长文本 · 中文好', provider: 'openai', preset: 'moonshot' },
+            { id: 'more', title: '🔗 中转站 / 更多', tag: '一键切到自定义中转/其他', provider: null, preset: null }
+        ];
+        const quickCardButtons = {};
+        let forceShowMoreProviders = false;
+        let manualEndpointExpanded = false;
+
+        const mediaXiaoyaBanner = document.createElement('div');
+        mediaXiaoyaBanner.style.cssText = 'display: none; margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 13px; line-height: 1.55;';
+        mediaXiaoyaBanner.innerHTML = '⚠️ <b>注意：当前主 AI 为「小雅内置 AI」，不支持直接识别图片或音视频！</b><br>如果需要使用识图功能，必须在下方勾选启用后<b>单独配置一个独立的视觉模型</b>，或者回到「🚀 快速配置」切换为支持视觉的外部模型（如 Gemini、GPT-4o、Qwen-VL）。';
+        mediaTab.appendChild(mediaXiaoyaBanner);
+
+        const xiaoyaReadyBox = document.createElement('div');
+        xiaoyaReadyBox.style.cssText = 'margin-top: 12px;';
+        const xiaoyaModeGrid = document.createElement('div');
+        xiaoyaModeGrid.className = 'xiaoya-mode-grid';
+        const xiaoyaModeChoices = [
+            { value: 'deep_think', title: '🧠 深度思考模式（推荐）', desc: '推理更严谨，适合计算/编程/难题' },
+            { value: 'no_deep_think', title: '⚡ 快速模式', desc: '出答案更快，适合简单题' }
+        ];
+        const xiaoyaModeCards = {};
+        xiaoyaModeChoices.forEach(mc => {
+            const card = document.createElement('div');
+            card.className = 'xiaoya-mode-card';
+            card.innerHTML = `
+                <div style="font-size:13.5px; font-weight:700; color:#1f2937; margin-bottom:4px;">${mc.title}</div>
+                <div style="font-size:12px; color:#6b7280;">${mc.desc}</div>
+            `;
+            card.onclick = () => {
+                inputElements['xiaoya-ai-mode'].setValue(mc.value);
+                syncQuickWizardUI();
+            };
+            xiaoyaModeGrid.appendChild(card);
+            xiaoyaModeCards[mc.value] = card;
+        });
+        const xiaoyaTip = document.createElement('div');
+        xiaoyaTip.style.cssText = 'margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 13px; line-height: 1.6;';
+        xiaoyaTip.innerHTML = '✅ <b>已就绪！</b>小雅内置 AI 无需填写 API Key 或模型，直接点右下角 <b>“保存设置”</b> 即可开始答题（需在课程作业页面内使用）。<br><span style="color:#9a3412;">⚠️ 小雅内置 AI <b>不支持识别图片/音视频</b>；遇到图片题请改用上方支持视觉的模型（如 Gemini），或在「🖼️ 识图 / 音视频」页单独配置独立视觉模型。</span>';
+        xiaoyaReadyBox.append(xiaoyaModeGrid, xiaoyaTip);
+
+        const moreProviderBox = document.createElement('div');
+        moreProviderBox.style.cssText = 'margin-top: 12px; padding-top: 12px; border-top: 1px dashed #e5e7eb; display: none;';
+
+        step1Card.appendChild(quickCardsGrid);
+        step1Card.appendChild(xiaoyaReadyBox);
+        step1Card.appendChild(moreProviderBox);
+        quickTab.appendChild(step1Card);
+
+        const step2Card = document.createElement('div');
+        step2Card.className = 'quick-step-card';
+        step2Card.innerHTML = `
+            <div class="quick-step-header">
+                <span class="quick-step-num">2</span>
+                <span>填入 API Key（密钥）</span>
+            </div>
+        `;
+        const keyHintLine = document.createElement('div');
+        keyHintLine.className = 'quick-hint-line';
+        const endpointCollapsedBar = document.createElement('div');
+        endpointCollapsedBar.className = 'quick-endpoint-bar';
+        endpointCollapsedBar.innerHTML = `
+            <span class="quick-endpoint-bar-text">✓ 已自动配置官方接口地址</span>
+            <button type="button" class="quick-link-btn">使用中转站 / 修改地址</button>
+        `;
+        const endpointDetailsBox = document.createElement('div');
+        endpointDetailsBox.style.cssText = 'margin-top: 12px; display: none;';
+        step2Card.append(keyHintLine, endpointCollapsedBar, endpointDetailsBox);
+        quickTab.appendChild(step2Card);
+
+        const step3Card = document.createElement('div');
+        step3Card.className = 'quick-step-card';
+        step3Card.innerHTML = `
+            <div class="quick-step-header">
+                <span class="quick-step-num">3</span>
+                <span>选择模型并测试连接</span>
+            </div>
+        `;
+        const modelChipsLabel = document.createElement('div');
+        modelChipsLabel.style.cssText = 'font-size: 12.5px; color: #6b7280; margin-bottom: 8px;';
+        modelChipsLabel.textContent = '常用推荐模型（点击直接选中）：';
+        const modelChipsRow = document.createElement('div');
+        modelChipsRow.className = 'quick-model-chips';
+        const quickModelRow = document.createElement('div');
+        quickModelRow.className = 'quick-model-row';
+        const quickFetchModelsBtn = document.createElement('button');
+        quickFetchModelsBtn.type = 'button';
+        quickFetchModelsBtn.className = 'quick-icon-btn';
+        quickFetchModelsBtn.innerHTML = '🔄 获取模型列表';
+        const quickTestRow = document.createElement('div');
+        quickTestRow.style.cssText = 'margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;';
+        const quickTestBtn = document.createElement('button');
+        quickTestBtn.type = 'button';
+        quickTestBtn.className = 'quick-icon-btn';
+        quickTestBtn.style.cssText += 'background: linear-gradient(135deg, #eef2ff, #e0e7ff); border-color: #c7d2fe; color: #4338ca; padding: 9px 16px;';
+        quickTestBtn.innerHTML = '🧪 测试连接（验证 Key 与模型是否可用）';
+        const quickTestTip = document.createElement('span');
+        quickTestTip.style.cssText = 'font-size: 12px; color: #6b7280;';
+        quickTestTip.textContent = '建议保存前先点一下测试，确认能正常连通';
+        quickTestRow.append(quickTestBtn, quickTestTip);
+        const quickTestResult = document.createElement('div');
+        quickTestResult.className = 'quick-test-result';
+        const geminiQuickBox = document.createElement('div');
+        geminiQuickBox.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e5e7eb;';
+
+        step3Card.append(modelChipsLabel, modelChipsRow, quickModelRow, geminiQuickBox, quickTestRow, quickTestResult);
+        quickTab.appendChild(step3Card);
+
+        const urlPreviewContainer = document.createElement('div');
+        urlPreviewContainer.className = 'url-preview-container';
+        urlPreviewContainer.style.marginTop = '12px';
+        urlPreviewContainer.innerHTML = `
+            <strong>请求 URL 预览:</strong>
+            <div class="url-display" style="margin-top: 5px; font-weight: bold;">-</div>
+            <div class="status">-</div>
+            <div class="correction-suggestion"></div>
+        `;
+        const urlDisplayElement = urlPreviewContainer.querySelector('.url-display');
+        const statusElement = urlPreviewContainer.querySelector('.status');
+        const suggestionElement = urlPreviewContainer.querySelector('.correction-suggestion');
+
+        const advancedDetails = document.createElement('div');
+        advancedDetails.style.cssText = 'margin-bottom: 18px;';
         const advancedContentWrapper = document.createElement('div');
         advancedContentWrapper.className = 'advanced-content-wrapper';
+        advancedContentWrapper.style.cssText = 'background: #ffffff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 18px;';
         advancedDetails.appendChild(advancedContentWrapper);
         const advancedFieldIds = [
             'ai-temperature', 'ai-max-tokens', 'ai-azure-apiversion',
@@ -16466,25 +17577,24 @@
             'ai-batch-concurrency', 'ai-request-interval',
             'ai-auto-scroll'
         ];
-        advancedFieldIds.forEach(id => {
-            const element = inputElements[id];
-            if (element) {
-                const group = element.closest('.form-group');
-                if (group) {
-                    advancedContentWrapper.appendChild(group);
-                }
-            }
-        });
+        const mediaFieldIds = new Set([
+            'ai-vision-enabled', 'vision-provider', 'vision-endpoint', 'vision-api-key', 'vision-model',
+            'audio-processing-mode', 'gemini-analyze-video-frames-enabled',
+            'stt-enabled', 'stt-video-enabled', 'stt-provider', 'stt-endpoint', 'stt-api-key', 'stt-model'
+        ]);
+        const advancedFieldSet = new Set(advancedFieldIds);
+
+        const promptEditContainer = document.createElement('div');
         const promptSectionTitle = document.createElement('h3');
         promptSectionTitle.textContent = '自定义 Prompt';
         promptSectionTitle.style.cssText = `
-            margin-top: 35px;
-            margin-bottom: 20px;
-            font-size: 20px;
+            margin-top: 24px;
+            margin-bottom: 14px;
+            font-size: 18px;
             font-weight: 600;
             color: #1f2937;
             border-top: 1px solid #e5e7eb;
-            padding-top: 25px;
+            padding-top: 20px;
             text-align: center;
             position: relative;
         `;
@@ -16496,30 +17606,23 @@
             </svg>
         `;
         promptSectionTitle.insertBefore(titleIcon, promptSectionTitle.firstChild);
-        advancedContentWrapper.appendChild(promptSectionTitle);
         const promptDescription = document.createElement('p');
         promptDescription.style.cssText = `
-            margin-bottom: 25px;
+            margin-bottom: 18px;
             color: #6b7280;
-            font-size: 14px;
+            font-size: 13.5px;
             line-height: 1.5;
             text-align: center;
-            max-width: 80%;
-            margin-left: auto;
-            margin-right: auto;
         `;
         promptDescription.innerHTML = '自定义各题型的 AI 提示模板，使用占位符来插入题目内容。<span style="color:#6366f1;font-weight:500;">高质量的提示将带来更准确的 AI 回答</span>。';
-        advancedContentWrapper.appendChild(promptDescription);
-        const promptEditContainer = document.createElement('div');
         promptEditContainer.style.cssText = `
             display: flex;
             flex-direction: column;
-            gap: 25px;
+            gap: 20px;
             background: #f9fafb;
-            padding: 20px;
+            padding: 16px;
             border-radius: 12px;
             border: 1px solid #e5e7eb;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
         `;
         Object.keys(defaultPrompts).forEach(typeCode => {
             const questionTypeName = getQuestionType(parseInt(typeCode, 10));
@@ -16536,12 +17639,10 @@
             promptGroup.addEventListener('mouseenter', () => {
                 promptGroup.style.boxShadow = '0 4px 12px rgba(0,0,0,0.08)';
                 promptGroup.style.borderColor = '#d1d5db';
-                promptGroup.style.transform = 'translateY(-2px)';
             });
             promptGroup.addEventListener('mouseleave', () => {
                 promptGroup.style.boxShadow = '0 1px 3px rgba(0,0,0,0.02)';
                 promptGroup.style.borderColor = '#e5e7eb';
-                promptGroup.style.transform = 'translateY(0)';
             });
             const promptHeader = document.createElement('div');
             promptHeader.style.cssText = `
@@ -16609,45 +17710,11 @@
                 </svg>
                 恢复默认
             `;
-            restoreButton.onmouseover = () => {
-                restoreButton.style.background = 'linear-gradient(to bottom, #eef2ff, #dbeafe)';
-                restoreButton.style.transform = 'translateY(-2px)';
-                restoreButton.style.boxShadow = '0 3px 6px rgba(99, 102, 241, 0.2)';
-            };
-            restoreButton.onmouseout = () => {
-                restoreButton.style.background = 'linear-gradient(to bottom, #f8fafc, #eef2ff)';
-                restoreButton.style.transform = 'translateY(0)';
-                restoreButton.style.boxShadow = '0 1px 2px rgba(99, 102, 241, 0.1)';
-            };
             restoreButton.onclick = (e) => {
                 e.preventDefault();
                 const textarea = inputElements[`prompt-type-${typeCode}`];
                 if (textarea) {
-                    restoreButton.style.transition = 'all 0.2s';
-                    restoreButton.style.background = '#818cf8';
-                    restoreButton.style.color = 'white';
-                    restoreButton.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-                        <polyline points="20 6 9 17 4 12"></polyline>
-                    </svg> 已恢复`;
                     textarea.value = defaultPrompts[typeCode];
-                    textarea.style.borderColor = '#818cf8';
-                    textarea.style.boxShadow = '0 0 0 3px rgba(99, 102, 241, 0.15)';
-                    setTimeout(() => {
-                        restoreButton.style.transition = 'all 0.3s ease';
-                        restoreButton.style.background = 'linear-gradient(to bottom, #f8fafc, #eef2ff)';
-                        restoreButton.style.color = '#4f46e5';
-                        restoreButton.innerHTML = `
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 6px;">
-                                <polyline points="23 4 23 10 17 10"></polyline>
-                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                            </svg>
-                            恢复默认
-                        `;
-                        setTimeout(() => {
-                            textarea.style.borderColor = '#d1d5db';
-                            textarea.style.boxShadow = 'none';
-                        }, 300);
-                    }, 1000);
                     showNotification(`${questionTypeName} Prompt 已恢复默认`, {
                         type: 'success',
                         duration: 1500,
@@ -16677,16 +17744,6 @@
                 color: #374151;
             `;
             promptTextarea.value = customPrompts[typeCode] || defaultPrompts[typeCode];
-            promptTextarea.onfocus = () => {
-                promptTextarea.style.borderColor = '#6366f1';
-                promptTextarea.style.boxShadow = '0 0 0 3px rgba(99, 102, 241, 0.15)';
-                promptTextarea.style.backgroundColor = '#ffffff';
-            };
-            promptTextarea.onblur = () => {
-                promptTextarea.style.borderColor = '#d1d5db';
-                promptTextarea.style.boxShadow = 'none';
-                promptTextarea.style.backgroundColor = '#f9fafb';
-            };
             const placeholderInfo = document.createElement('div');
             placeholderInfo.style.cssText = `
                 margin-top: 10px;
@@ -16697,18 +17754,10 @@
                 flex-wrap: wrap;
                 gap: 6px;
             `;
-            const infoIcon = document.createElement('span');
-            infoIcon.innerHTML = `
-                <svg t="1746146562321" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http:
-                    <path d="M512 0C278.388364 0 162.909091 162.816 162.909091 363.659636 162.909091 564.503273 512 1024 512 1024S861.090909 564.503273 861.090909 363.659636C861.090909 162.816 745.611636 0 512 0zM512 488.727273c-102.818909 0-186.181818-83.362909-186.181818-186.181818 0-102.818909 83.362909-186.181818 186.181818-186.181818s186.181818 83.362909 186.181818 186.181818C698.181818 405.364364 614.818909 488.727273 512 488.727273z" p-id="2637" fill="#8a8a8a"></path>
-                </svg>
-            `;
-            infoIcon.style.marginRight = '5px';
-            placeholderInfo.appendChild(infoIcon);
             const placeholderText = document.createElement('span');
             placeholderText.textContent = '可用占位符: ';
             placeholderInfo.appendChild(placeholderText);
-            promptPlaceholders[typeCode].forEach((placeholder, index) => {
+            promptPlaceholders[typeCode].forEach((placeholder) => {
                 const placeholderChip = document.createElement('code');
                 placeholderChip.textContent = placeholder;
                 placeholderChip.style.cssText = `
@@ -16720,7 +17769,6 @@
                     font-size: 12px;
                     display: inline-block;
                     cursor: pointer;
-                    transition: all 0.2s ease;
                     border: 1px solid #c7d2fe;
                 `;
                 placeholderChip.onclick = () => {
@@ -16730,22 +17778,6 @@
                     promptTextarea.value = text.substring(0, start) + placeholder + text.substring(end);
                     promptTextarea.focus();
                     promptTextarea.setSelectionRange(start + placeholder.length, start + placeholder.length);
-                    placeholderChip.style.backgroundColor = '#818cf8';
-                    placeholderChip.style.color = 'white';
-                    setTimeout(() => {
-                        placeholderChip.style.backgroundColor = '#e0e7ff';
-                        placeholderChip.style.color = '#4338ca';
-                    }, 200);
-                };
-                placeholderChip.onmouseover = () => {
-                    placeholderChip.style.backgroundColor = '#c7d2fe';
-                    placeholderChip.style.transform = 'translateY(-1px)';
-                    placeholderChip.style.boxShadow = '0 2px 4px rgba(99, 102, 241, 0.2)';
-                };
-                placeholderChip.onmouseout = () => {
-                    placeholderChip.style.backgroundColor = '#e0e7ff';
-                    placeholderChip.style.transform = 'translateY(0)';
-                    placeholderChip.style.boxShadow = 'none';
                 };
                 placeholderInfo.appendChild(placeholderChip);
             });
@@ -16754,22 +17786,652 @@
             promptEditContainer.appendChild(promptGroup);
             inputElements[`prompt-type-${typeCode}`] = promptTextarea;
         });
+
+        const getTargetContainerForField = (fieldId) => {
+            if (mediaFieldIds.has(fieldId)) return mediaTab;
+            if (advancedFieldSet.has(fieldId)) return advancedContentWrapper;
+            if (fieldId === 'ai-provider' || fieldId === 'openai-preset') return moreProviderBox;
+            if (fieldId === 'ai-endpoint') return endpointDetailsBox;
+            if (fieldId === 'ai-key' || fieldId === 'ai-model') return step2Card;
+            if (fieldId.startsWith('gemini-thinking')) return geminiQuickBox;
+            return quickTab;
+        };
+
+        fields.forEach(field => {
+            const targetContainer = getTargetContainerForField(field.id);
+            if (field.sectionTitle) {
+                const sectionHeader = document.createElement('div');
+                sectionHeader.style.cssText = `
+                    margin-top: 8px;
+                    margin-bottom: 16px;
+                    padding: 10px 16px;
+                    background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%);
+                    border-left: 4px solid #6366f1;
+                    border-radius: 8px;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: #4f46e5;
+                `;
+                sectionHeader.textContent = field.sectionTitle;
+                targetContainer.appendChild(sectionHeader);
+            }
+            if (field.id === 'vision-provider') {
+                const visionHelp = createHelpBox(
+                    'vision-help',
+                    '如何配置图像处理功能？',
+                    `
+                    <p>这个高级功能允许你将 <strong>图像识别 (Vision)</strong> 和 <strong>文本推理 (LLM)</strong> 分开处理，实现“专业的事交给专业的模型”。</p>
+                    <p style="color: #ef4444; font-weight: bold;">注意：小雅 AI 不支持识图，如需识别图片请使用独立配置！</p>
+                    <ul style="margin: 10px 0; padding-left: 20px; line-height: 1.7;">
+                        <li><strong>默认选项:</strong> 使用主 AI 模型的视觉能力，简单直接。</li>
+                        <li><strong>独立配置:</strong> 指定一个专门的视觉模型处理图片，再将结果交给主 AI 模型进行答题。</li>
+                    </ul>
+                    <p style="margin-top: 15px;"><strong>免费方案推荐 - SiliconFlow + DeepSeek-OCR:</strong></p>
+                    <ul style="margin: 10px 0; padding-left: 20px; font-family: 'Courier New', Courier, monospace; font-size: 13px; background-color: #f3f4f6; padding: 10px 15px 10px 30px; border-radius: 8px;">
+                        <li><strong>Vision Provider:</strong> 选 "独立的 OpenAI / 兼容接口"</li>
+                        <li><strong>Vision Endpoint:</strong> <code>https://api.siliconflow.cn/v1/chat/completions</code></li>
+                        <li><strong>Vision API Key:</strong> 填入你在 SiliconFlow 获取的 Key</li>
+                        <li><strong>Vision Model ID:</strong> <code>deepseek-ai/DeepSeek-OCR</code></li>
+                    </ul>
+                    `
+                );
+                targetContainer.appendChild(visionHelp);
+            }
+            if (field.id === 'stt-provider') {
+                const sttHelp = createHelpBox(
+                    'stt-help',
+                    '如何配置媒体处理 (音频/视频)？',
+                    `
+                    <p>脚本支持两种媒体处理模式，以应对包含音频或视频的题目：</p>
+                    <h4 style="margin: 14px 0 6px 0; color: #1e3a8a; font-size: 14.5px;">模式一：原生媒体理解 (推荐)</h4>
+                    <p style="font-size: 13px; color: #555;">主 AI 为 <strong>Google Gemini 2.5+</strong> 系列时，可直接将音视频发给 AI 一体化分析。</p>
+                    <h4 style="margin: 14px 0 6px 0; color: #1e3a8a; font-size: 14.5px;">模式二：独立STT服务 (兼容模式)</h4>
+                    <p style="font-size: 13px; color: #555;">使用 Whisper / 硅基流动语音转录为文字后，再交给主 AI 作答。</p>
+                    <ul style="margin: 10px 0; padding-left: 20px; font-family: 'Courier New', Courier, monospace; font-size: 13px; background-color: #f3f4f6; padding: 10px 15px 10px 30px; border-radius: 8px;">
+                        <li><strong>STT Provider:</strong> 选 "OpenAI Whisper / 兼容接口"</li>
+                        <li><strong>STT Endpoint:</strong> <code>https://api.siliconflow.cn/v1/audio/transcriptions</code></li>
+                        <li><strong>STT API Key:</strong> 填入你在 SiliconFlow 获取的 Key</li>
+                        <li><strong>STT Model ID:</strong> 推荐 <code>FunAudioLLM/SenseVoiceSmall</code></li>
+                    </ul>
+                    `
+                );
+                targetContainer.appendChild(sttHelp);
+            }
+            const group = document.createElement('div');
+            group.className = 'form-group';
+            group.dataset.dependsOn = field.dependsOn ? JSON.stringify(field.dependsOn) : '';
+            const label = document.createElement('label');
+            label.textContent = field.label;
+            label.htmlFor = field.id;
+            let input;
+            if (field.type === 'custom-select') {
+                const onValueChange = (newValue) => {
+                    if (field.id === 'ai-provider') {
+                        if (newValue !== 'openai') {
+                            inputElements['openai-preset'].setValue('custom');
+                        }
+                        const meta = PROVIDER_QUICK_META[newValue];
+                        const epInput = inputElements['ai-endpoint'];
+                        if (meta && epInput) {
+                            const curEp = epInput.value.trim();
+                            if (!curEp || ALL_KNOWN_DEFAULT_ENDPOINTS.has(curEp)) {
+                                epInput.value = meta.endpoint || '';
+                            }
+                        }
+                        const modelSelect = inputElements['ai-model'];
+                        if (meta && modelSelect) {
+                            const curModel = modelSelect.getValue();
+                            if (meta.defaultModel && (!curModel || ALL_KNOWN_DEFAULT_MODELS.has(curModel))) {
+                                modelSelect.setValue(meta.defaultModel);
+                            }
+                        }
+                        const audioModeSelect = inputElements['audio-processing-mode'];
+                        if (audioModeSelect) {
+                            const currentAudioMode = audioModeSelect.getValue();
+                            let newOptions, newDefaultValue;
+                            if (newValue === 'gemini') {
+                                newOptions = [
+                                    { value: 'main_model', text: '原生媒体理解 (直接分析文件)', domain: null },
+                                    { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
+                                ];
+                                newDefaultValue = ['main_model', 'independent_stt'].includes(currentAudioMode) ? currentAudioMode : 'main_model';
+                            } else {
+                                newOptions = [
+                                    { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
+                                ];
+                                newDefaultValue = 'independent_stt';
+                            }
+                            audioModeSelect.setOptions(newOptions, newDefaultValue);
+                        }
+                    } else if (field.id === 'openai-preset') {
+                        const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === newValue);
+                        if (preset) {
+                            const epInput = inputElements['ai-endpoint'];
+                            if (preset.id !== 'custom') {
+                                epInput.value = preset.endpoint;
+                            } else if (ALL_KNOWN_DEFAULT_ENDPOINTS.has(epInput.value.trim())) {
+                                epInput.value = '';
+                            }
+                            const modelSelect = inputElements['ai-model'];
+                            if (modelSelect && preset.defaultModel) {
+                                const curModel = modelSelect.getValue();
+                                if (!curModel || ALL_KNOWN_DEFAULT_MODELS.has(curModel)) {
+                                    modelSelect.setValue(preset.defaultModel);
+                                }
+                            }
+                        }
+                    } else if (field.id === 'stt-provider') {
+                        updateSttFieldsForProvider();
+                    }
+                    updateFieldVisibility();
+                    updateUrlPreview();
+                    syncQuickWizardUI();
+                };
+                if (field.id === 'ai-model' || field.id === 'vision-model') {
+                    const initialModelId = field.value;
+                    if (initialModelId) {
+                        const cachedModelsDev = modelsDevCache;
+                        const { logo, capabilities } = getModelMetadata(initialModelId, cachedModelsDev);
+                        if (logo || capabilities.length > 0) {
+                            if (!field.options) field.options = [];
+                            const existingOpt = field.options.find(o => o.value === initialModelId);
+                            if (existingOpt) {
+                                existingOpt.logo = logo;
+                                existingOpt.capabilities = capabilities;
+                            } else {
+                                field.options.push({
+                                    value: initialModelId,
+                                    text: initialModelId,
+                                    logo: logo,
+                                    capabilities: capabilities
+                                });
+                            }
+                        }
+                    }
+                }
+                input = createCustomSelect(field, field.value, onValueChange);
+                if (field.id === 'ai-model') {
+                    quickModelRow.appendChild(input);
+                    quickModelRow.appendChild(quickFetchModelsBtn);
+                    group.appendChild(label);
+                    group.appendChild(quickModelRow);
+                    step3Card.insertBefore(group, geminiQuickBox);
+                    inputElements[field.id] = input;
+                    return;
+                }
+                group.appendChild(label);
+                group.appendChild(input);
+                targetContainer.appendChild(group);
+                inputElements[field.id] = input;
+                if (field.id === 'xiaoya-ai-mode') {
+                    group.style.display = 'none';
+                }
+                return;
+            } else if (field.type === 'range') {
+                const rangeGroup = document.createElement('div');
+                rangeGroup.className = 'range-group';
+                input = document.createElement('input');
+                input.type = 'range';
+                input.min = field.min;
+                input.max = field.max;
+                input.step = field.step;
+                input.value = field.value;
+                const valueDisplay = document.createElement('span');
+                valueDisplay.className = 'range-value';
+                valueDisplay.textContent = parseFloat(input.value).toFixed(1);
+                input.oninput = () => {
+                    valueDisplay.textContent = parseFloat(input.value).toFixed(1);
+                };
+                rangeGroup.appendChild(input);
+                rangeGroup.appendChild(valueDisplay);
+                group.appendChild(label);
+                group.appendChild(rangeGroup);
+                targetContainer.appendChild(group);
+                inputElements[field.id] = input;
+                return;
+            } else if (field.type === 'checkbox') {
+                input = document.createElement('input');
+                input.type = 'checkbox';
+                input.checked = field.value;
+                input.style.width = '20px';
+                input.style.height = '20px';
+                input.style.marginRight = '10px';
+                input.style.verticalAlign = 'middle';
+                const checkboxLabel = document.createElement('span');
+                if (field.id === 'ai-vision-enabled') {
+                    checkboxLabel.id = 'ai-vision-enabled-hint';
+                    checkboxLabel.innerHTML = '启用后可在题目含图片时进行识图。<strong>注意：小雅内置 AI 与纯文本模型不支持识图，需切换支持视觉的模型或在下方配置独立视觉模型。</strong>';
+                } else if (field.id === 'gemini-thinking-enabled') {
+                    checkboxLabel.innerHTML = '勾选后，将实时输出思考总结。<strong style="color: #4f46e5;">可用于 2.5 系列模型。</strong>';
+                } else if (field.id === 'gemini-analyze-video-frames-enabled') {
+                    checkboxLabel.innerHTML = '勾选后，AI 将分析视频的关键画面内容，提升理解效果。<strong style="color: #c026d3;">消耗Token较多，请确保模型支持<span style="color: #4338ca">媒体</span>。</strong>';
+                } else if (field.id === 'stt-enabled') {
+                    checkboxLabel.innerHTML = '勾选后，启用独立的语音识别功能。';
+                } else if (field.id === 'stt-video-enabled') {
+                    checkboxLabel.innerHTML = '勾选后，将自动提取视频中的音轨进行转录。<strong style="color: #c026d3;">这会消耗更多资源和时间。</strong>';
+                } else if (field.id === 'ai-disable-correction') {
+                    checkboxLabel.innerHTML = '强制使用填写的地址，不进行任何自动修改。';
+                } else if (field.id === 'ai-disable-max-tokens') {
+                    checkboxLabel.innerHTML = '勾选后将不发送 max_tokens 参数，某些 API 可能不支持。';
+                } else if (field.id === 'ai-auto-scroll') {
+                    checkboxLabel.innerHTML = '勾选后，在进行 AI 批量处理时，视图会自动滚动到正在处理的题目，方便实时监控 AI 输出和思考过程。';
+                }
+                checkboxLabel.style.verticalAlign = 'middle';
+                checkboxLabel.style.fontSize = '13px';
+                checkboxLabel.style.color = '#555';
+                const checkboxContainer = document.createElement('div');
+                checkboxContainer.style.display = 'flex';
+                checkboxContainer.style.alignItems = 'center';
+                checkboxContainer.appendChild(input);
+                checkboxContainer.appendChild(checkboxLabel);
+                group.appendChild(label);
+                group.appendChild(checkboxContainer);
+                targetContainer.appendChild(group);
+                inputElements[field.id] = input;
+                return;
+            } else if (field.type === 'number') {
+                input = document.createElement('input');
+                input.type = 'number';
+                input.min = field.min;
+                input.max = field.max;
+                input.step = field.step;
+                input.placeholder = field.placeholder || '';
+                input.value = field.value;
+            } else {
+                input = document.createElement('input');
+                input.type = field.type;
+                input.placeholder = field.placeholder || '';
+                input.value = field.value;
+            }
+            input.id = field.id;
+            group.appendChild(label);
+            if (field.id === 'ai-key') {
+                const keyRow = document.createElement('div');
+                keyRow.className = 'quick-key-row';
+                const toggleEyeBtn = document.createElement('button');
+                toggleEyeBtn.type = 'button';
+                toggleEyeBtn.className = 'quick-icon-btn';
+                toggleEyeBtn.textContent = '👁️ 显示';
+                toggleEyeBtn.onclick = () => {
+                    const isHidden = input.type === 'password';
+                    input.type = isHidden ? 'text' : 'password';
+                    toggleEyeBtn.textContent = isHidden ? '🙈 隐藏' : '👁️ 显示';
+                };
+                keyRow.append(input, toggleEyeBtn);
+                group.appendChild(keyRow);
+                step2Card.insertBefore(group, keyHintLine);
+                inputElements[field.id] = input;
+                return;
+            }
+            group.appendChild(input);
+            targetContainer.appendChild(group);
+            inputElements[field.id] = input;
+        });
+
+        endpointDetailsBox.appendChild(urlPreviewContainer);
+        advancedContentWrapper.appendChild(promptSectionTitle);
+        advancedContentWrapper.appendChild(promptDescription);
         advancedContentWrapper.appendChild(promptEditContainer);
-        advancedContentWrapper.appendChild(promptEditContainer);
-        form.appendChild(advancedDetails);
-        form.appendChild(createWebDavManager(inputElements));
-        const urlPreviewContainer = document.createElement('div');
-        urlPreviewContainer.className = 'url-preview-container';
-        urlPreviewContainer.innerHTML = `
-            <strong>请求 URL 预览:</strong>
-            <div class="url-display" style="margin-top: 5px; font-weight: bold;">-</div>
-            <div class="status">-</div>
-            <div class="correction-suggestion"></div>
-        `;
-        form.appendChild(urlPreviewContainer);
-        const urlDisplayElement = urlPreviewContainer.querySelector('.url-display');
-        const statusElement = urlPreviewContainer.querySelector('.status');
-        const suggestionElement = urlPreviewContainer.querySelector('.correction-suggestion');
+        advancedTab.appendChild(advancedDetails);
+
+        const webDavMgr = createWebDavManager(inputElements);
+        webDavMgr.open = true;
+        const backupTips = document.createElement('div');
+        backupTips.style.cssText = 'padding: 12px 16px; border-radius: 12px; background: #f8fafc; border: 1px solid #e2e8f0; color: #475569; font-size: 13px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;';
+        backupTips.innerHTML = '<span>可以将当前所有参数导出为文本发到其他电脑导入，或用下方的 WebDAV 云端同步。</span>';
+        const backupIoRow = document.createElement('div');
+        backupIoRow.style.cssText = 'display: flex; gap: 8px;';
+        backupTips.appendChild(backupIoRow);
+        backupTab.appendChild(backupTips);
+        backupTab.appendChild(webDavMgr);
+
+        QUICK_CARDS.forEach(cardMeta => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'quick-provider-card';
+            btn.innerHTML = `
+                <div class="quick-provider-title">${cardMeta.title}</div>
+                <div class="quick-provider-tag">${cardMeta.tag}</div>
+            `;
+            btn.onclick = () => {
+                quickTestResult.className = 'quick-test-result';
+                quickTestResult.textContent = '';
+                if (cardMeta.id === 'more') {
+                    forceShowMoreProviders = true;
+                    manualEndpointExpanded = true;
+                    const curProv = inputElements['ai-provider'].getValue();
+                    const curPreset = inputElements['openai-preset'].getValue();
+                    const isCurrentlyQuickCard = curProv === 'default'
+                        || curProv === 'gemini'
+                        || (curProv === 'openai' && Boolean(quickCardButtons[curPreset]));
+                    if (isCurrentlyQuickCard) {
+                        inputElements['ai-provider'].setValue('openai');
+                        inputElements['openai-preset'].setValue('custom');
+                        if (ALL_KNOWN_DEFAULT_ENDPOINTS.has(inputElements['ai-endpoint'].value.trim())) {
+                            inputElements['ai-endpoint'].value = '';
+                        }
+                        const curModel = inputElements['ai-model'].getValue();
+                        if (!curModel || ALL_KNOWN_DEFAULT_MODELS.has(curModel)) {
+                            inputElements['ai-model'].setValue('gpt-4o-mini');
+                        }
+                    }
+                } else {
+                    forceShowMoreProviders = false;
+                    manualEndpointExpanded = false;
+                    inputElements['ai-provider'].setValue(cardMeta.provider);
+                    if (cardMeta.provider === 'openai') {
+                        inputElements['openai-preset'].setValue(cardMeta.preset);
+                        const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === cardMeta.preset);
+                        if (preset) {
+                            inputElements['ai-endpoint'].value = preset.endpoint;
+                            const curModel = inputElements['ai-model'].getValue();
+                            if (preset.defaultModel && (!curModel || ALL_KNOWN_DEFAULT_MODELS.has(curModel))) {
+                                inputElements['ai-model'].setValue(preset.defaultModel);
+                            }
+                        }
+                    } else {
+                        inputElements['openai-preset'].setValue('custom');
+                        const meta = PROVIDER_QUICK_META[cardMeta.provider];
+                        if (meta) {
+                            inputElements['ai-endpoint'].value = meta.endpoint || '';
+                            const curModel = inputElements['ai-model'].getValue();
+                            if (meta.defaultModel && (!curModel || ALL_KNOWN_DEFAULT_MODELS.has(curModel))) {
+                                inputElements['ai-model'].setValue(meta.defaultModel);
+                            }
+                        }
+                    }
+                }
+                const audioModeSelect = inputElements['audio-processing-mode'];
+                if (audioModeSelect) {
+                    const p = inputElements['ai-provider'].getValue();
+                    if (p === 'gemini') {
+                        audioModeSelect.setOptions([
+                            { value: 'main_model', text: '原生媒体理解 (直接分析文件)', domain: null },
+                            { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
+                        ], 'main_model');
+                    } else {
+                        audioModeSelect.setOptions([
+                            { value: 'independent_stt', text: '独立STT转录 (兼容模式)', domain: null }
+                        ], 'independent_stt');
+                    }
+                }
+                updateFieldVisibility();
+                updateUrlPreview();
+                syncQuickWizardUI();
+            };
+            quickCardsGrid.appendChild(btn);
+            quickCardButtons[cardMeta.id] = btn;
+        });
+
+        endpointCollapsedBar.querySelector('.quick-link-btn').onclick = () => {
+            manualEndpointExpanded = !manualEndpointExpanded;
+            syncQuickWizardUI();
+        };
+
+        quickFetchModelsBtn.onclick = () => {
+            const modelSelect = inputElements['ai-model'];
+            if (modelSelect) {
+                fetchModelsAndPopulateDropdown('ai-model', modelSelect).then(() => {
+                    modelSelect.classList.add('open');
+                });
+            }
+        };
+
+        const getActiveMeta = () => {
+            const provider = inputElements['ai-provider']?.getValue() || 'default';
+            if (provider === 'openai') {
+                const presetId = inputElements['openai-preset']?.getValue() || 'custom';
+                const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === presetId) || OPENAI_COMPATIBLE_PRESETS[0];
+                return { provider, presetId, meta: preset };
+            }
+            return { provider, presetId: 'custom', meta: PROVIDER_QUICK_META[provider] || PROVIDER_QUICK_META.default };
+        };
+
+        const syncVisionProviderOptions = () => {
+            const curProv = inputElements['ai-provider']?.getValue() || 'default';
+            const visionProvSelect = inputElements['vision-provider'];
+            const isXiaoya = curProv === 'default';
+            mediaXiaoyaBanner.style.display = isXiaoya ? 'block' : 'none';
+            const visionHint = form.querySelector('#ai-vision-enabled-hint');
+            if (visionHint) {
+                visionHint.innerHTML = isXiaoya
+                    ? '当前主 AI 为「小雅内置 AI」（不支持直接识图），勾选后<strong>必须在下方配置独立的视觉模型</strong>才能识图。'
+                    : '启用后，AI 将在遇到图片题时识图；若主模型本身不支持视觉，请在下方指定独立的视觉模型。';
+            }
+            if (!visionProvSelect) return;
+            const independentOptions = [
+                { value: 'openai', text: '独立的 OpenAI / 兼容接口 (如 SiliconFlow)', domain: 'openai.com' },
+                { value: 'gemini', text: '独立的 Google Gemini', domain: 'google.com' },
+                { value: 'anthropic', text: '独立的 Anthropic Claude', domain: 'anthropic.com' },
+                { value: 'azure', text: '独立的 Azure OpenAI', domain: 'ai.azure.com' }
+            ];
+            const curVisionVal = visionProvSelect.getValue();
+            let nextVal;
+            if (isXiaoya) {
+                nextVal = (curVisionVal && curVisionVal !== 'main_model') ? curVisionVal : 'openai';
+                visionProvSelect.setOptions(independentOptions, nextVal);
+            } else {
+                const allOptions = [
+                    { value: 'main_model', text: '使用主 AI 模型的视觉能力 (默认)', domain: null },
+                    ...independentOptions
+                ];
+                nextVal = curVisionVal || 'main_model';
+                visionProvSelect.setOptions(allOptions, nextVal);
+            }
+            if (nextVal !== curVisionVal && typeof updateFieldVisibility === 'function') {
+                updateFieldVisibility();
+            }
+        };
+
+        const syncQuickWizardUI = () => {
+            syncVisionProviderOptions();
+            const { provider, presetId, meta } = getActiveMeta();
+            const isDefault = provider === 'default';
+            const activeCardId = isDefault
+                ? 'default'
+                : (provider === 'gemini' ? 'gemini'
+                    : (provider === 'openai' && quickCardButtons[presetId] ? presetId : 'more'));
+
+            Object.keys(quickCardButtons).forEach(id => {
+                quickCardButtons[id].classList.toggle('active', id === activeCardId);
+            });
+
+            const showMore = forceShowMoreProviders || activeCardId === 'more';
+            moreProviderBox.style.display = showMore ? 'block' : 'none';
+
+            xiaoyaReadyBox.style.display = isDefault ? 'block' : 'none';
+            const curXiaoyaMode = inputElements['xiaoya-ai-mode']?.getValue() || 'deep_think';
+            Object.keys(xiaoyaModeCards).forEach(m => {
+                xiaoyaModeCards[m].classList.toggle('active', m === curXiaoyaMode);
+            });
+
+            step2Card.style.display = isDefault ? 'none' : 'block';
+            step3Card.style.display = isDefault ? 'none' : 'block';
+
+            const curKey = inputElements['ai-key']?.value.trim() || '';
+            const curModel = inputElements['ai-model']?.getValue() || '';
+            const curEp = inputElements['ai-endpoint']?.value.trim() || '';
+
+            const statusTextEl = statusBanner.querySelector('.quick-status-text');
+            const statusBadgeEl = statusBanner.querySelector('.quick-status-badge');
+            if (isDefault) {
+                const modeLabel = curXiaoyaMode === 'no_deep_think' ? '快速模式' : '深度思考模式';
+                statusTextEl.innerHTML = `当前方案：<b>小雅内置 AI</b>（${modeLabel}）`;
+                statusBadgeEl.textContent = '已就绪 · 免配置';
+                statusBadgeEl.className = 'quick-status-badge ready';
+            } else {
+                const platformName = meta?.name || provider;
+                const modelDesc = curModel ? `模型：<b>${curModel}</b>` : '<span style="color:#b45309;">未选模型</span>';
+                statusTextEl.innerHTML = `当前方案：<b>${platformName}</b> · ${modelDesc}`;
+                if (curEp && curKey && (curModel || provider === 'azure')) {
+                    statusBadgeEl.textContent = '参数完整';
+                    statusBadgeEl.className = 'quick-status-badge ready';
+                } else {
+                    const missing = [];
+                    if (!curEp) missing.push('API 地址');
+                    if (!curKey) missing.push('API Key');
+                    if (!curModel && provider !== 'azure') missing.push('模型');
+                    statusBadgeEl.textContent = `还缺：${missing.join(' / ')}`;
+                    statusBadgeEl.className = 'quick-status-badge pending';
+                }
+            }
+
+            if (!isDefault) {
+                const keyTip = meta?.notes ? meta.notes : '请填入你的 API Key';
+                const keyLinkHtml = meta?.keyUrl
+                    ? `<a href="${meta.keyUrl}" target="_blank" rel="noopener noreferrer">👉 去 ${meta.name} 获取 Key</a>`
+                    : '';
+                keyHintLine.innerHTML = `<span>${keyTip}</span>${keyLinkHtml}`;
+
+                const hasOfficialEp = Boolean(meta?.endpoint) && curEp === meta.endpoint && provider !== 'azure' && presetId !== 'custom';
+                if (hasOfficialEp && !manualEndpointExpanded) {
+                    endpointCollapsedBar.style.display = 'flex';
+                    endpointCollapsedBar.querySelector('.quick-endpoint-bar-text').textContent = `✓ 已自动配置 ${meta.name} 官方接口地址`;
+                    endpointDetailsBox.style.display = 'none';
+                } else {
+                    endpointCollapsedBar.style.display = 'none';
+                    endpointDetailsBox.style.display = 'block';
+                }
+
+                const recModels = meta?.recommendedModels || [];
+                modelChipsRow.innerHTML = '';
+                if (recModels.length > 0) {
+                    modelChipsLabel.style.display = 'block';
+                    modelChipsRow.style.display = 'flex';
+                    recModels.forEach((mId, i) => {
+                        const chip = document.createElement('button');
+                        chip.type = 'button';
+                        chip.className = `quick-model-chip${curModel === mId ? ' active' : ''}`;
+                        chip.textContent = i === 0 ? `${mId} (推荐)` : mId;
+                        chip.onclick = () => {
+                            inputElements['ai-model'].setValue(mId);
+                            syncQuickWizardUI();
+                            updateUrlPreview();
+                        };
+                        modelChipsRow.appendChild(chip);
+                    });
+                } else {
+                    modelChipsLabel.style.display = 'none';
+                    modelChipsRow.style.display = 'none';
+                }
+
+                geminiQuickBox.style.display = provider === 'gemini' ? 'block' : 'none';
+            }
+        };
+
+        const runConnectionTest = async () => {
+            const cfg = getFormConfig();
+            if (cfg.provider === 'default') {
+                quickTestResult.className = 'quick-test-result success';
+                quickTestResult.textContent = '✅ 小雅内置 AI 无需测试 Key，直接在课程作业页面即可使用。';
+                return;
+            }
+            if (!cfg.endpoint) {
+                quickTestResult.className = 'quick-test-result error';
+                quickTestResult.textContent = '❌ 请先填写 API 地址（如果使用官方预设，请重新点一下上方平台卡片）。';
+                return;
+            }
+            if (!cfg.apiKey) {
+                quickTestResult.className = 'quick-test-result error';
+                quickTestResult.textContent = '❌ 请先在第 2 步填入 API Key。';
+                return;
+            }
+            if (!cfg.model && cfg.provider !== 'azure') {
+                quickTestResult.className = 'quick-test-result error';
+                quickTestResult.textContent = '❌ 请先在第 3 步选择一个模型（点击上方推荐模型按钮或填写模型 ID）。';
+                return;
+            }
+
+            quickTestBtn.disabled = true;
+            const origText = quickTestBtn.innerHTML;
+            quickTestBtn.innerHTML = '⏳ 正在测试连接...';
+            quickTestResult.className = 'quick-test-result info';
+            quickTestResult.textContent = '正在向模型发送测试请求，请稍候...';
+
+            const startTs = Date.now();
+            try {
+                let testUrl = cfg.endpoint.trim();
+                const disableCorrection = cfg.disableCorrection || cfg.isPreset;
+                let headers = { 'Content-Type': 'application/json' };
+                let bodyObj = {};
+
+                if (cfg.provider === 'openai') {
+                    if (!disableCorrection) {
+                        let clean = testUrl.split('?')[0].replace(/\/$/, '');
+                        if (!clean.endsWith('/v1/chat/completions')) {
+                            clean = clean.includes('/v1')
+                                ? clean.substring(0, clean.indexOf('/v1')) + '/v1/chat/completions'
+                                : clean + '/v1/chat/completions';
+                        }
+                        testUrl = clean + (testUrl.includes('?') ? testUrl.slice(testUrl.indexOf('?')) : '');
+                    }
+                    headers['Authorization'] = `Bearer ${cfg.apiKey}`;
+                    bodyObj = { model: cfg.model, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 16, stream: false };
+                } else if (cfg.provider === 'gemini') {
+                    const cleanBase = testUrl.replace(/\/v\d+(beta)?\/models\/.*$/, '').replace(/\/models\/.*$/, '').replace(/\/$/, '');
+                    testUrl = `${cleanBase}/v1beta/models/${cfg.model}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+                    bodyObj = { contents: [{ parts: [{ text: 'Reply OK' }] }], generationConfig: { maxOutputTokens: 16 } };
+                } else if (cfg.provider === 'anthropic') {
+                    if (!disableCorrection) {
+                        let clean = testUrl.split('?')[0].replace(/\/$/, '');
+                        if (!clean.endsWith('/v1/messages')) {
+                            clean = clean.includes('/v1')
+                                ? clean.substring(0, clean.indexOf('/v1')) + '/v1/messages'
+                                : clean + '/v1/messages';
+                        }
+                        testUrl = clean;
+                    }
+                    headers['x-api-key'] = cfg.apiKey;
+                    headers['anthropic-version'] = '2023-06-01';
+                    headers['anthropic-dangerous-direct-browser-access'] = 'true';
+                    bodyObj = { model: cfg.model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply OK' }] };
+                } else if (cfg.provider === 'azure') {
+                    const base = testUrl.split('?')[0].replace(/\/$/, '');
+                    const params = new URLSearchParams(testUrl.split('?')[1] || '');
+                    if (!params.has('api-version')) params.set('api-version', cfg.azureApiVersion || '2024-05-01-preview');
+                    testUrl = `${base}?${params.toString()}`;
+                    headers['api-key'] = cfg.apiKey;
+                    bodyObj = { model: cfg.model || undefined, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 16 };
+                }
+
+                const resp = await fetch(testUrl, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify(bodyObj),
+                    signal: AbortSignal.timeout(15000)
+                });
+                const elapsed = Date.now() - startTs;
+                if (resp.ok) {
+                    quickTestResult.className = 'quick-test-result success';
+                    quickTestResult.innerHTML = `✅ <b>连接成功！</b>模型响应正常（耗时 ${elapsed} ms），可以点击“保存设置”使用了。`;
+                } else {
+                    let detail = '';
+                    try {
+                        const errJson = await resp.json();
+                        detail = errJson?.error?.message || errJson?.message || JSON.stringify(errJson).slice(0, 120);
+                    } catch (_) {
+                        try { detail = (await resp.text()).slice(0, 120); } catch (__) {}
+                    }
+                    let hint = '请检查 API 地址、Key 与模型 ID 是否匹配。';
+                    if (resp.status === 401 || resp.status === 403) hint = 'API Key 无效、已过期或无权限，请检查是否复制完整（不要漏字符或带空格）。';
+                    else if (resp.status === 404) hint = '接口地址或模型 ID 不存在，请检查“API 地址”或换一个模型试试。';
+                    else if (resp.status === 429) hint = '账户额度不足、未充值或触发了频率限制。';
+                    else if (resp.status === 400) hint = '请求参数或模型名不被该平台支持，请核对模型 ID。';
+                    quickTestResult.className = 'quick-test-result error';
+                    quickTestResult.innerHTML = `❌ <b>连接失败（HTTP ${resp.status}）</b>：${hint}<div style="margin-top:4px;font-size:12px;opacity:0.85;">返回信息：${detail || resp.statusText}</div>`;
+                }
+            } catch (err) {
+                quickTestResult.className = 'quick-test-result error';
+                const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
+                quickTestResult.innerHTML = isTimeout
+                    ? '❌ <b>连接超时（15秒）</b>：请检查网络或代理是否能访问该接口地址。'
+                    : `❌ <b>网络或跨域连接失败</b>：${err.message}。如使用海外官方接口请确认代理环境，或检查接口地址是否拼写有误。`;
+            } finally {
+                quickTestBtn.disabled = false;
+                quickTestBtn.innerHTML = origText;
+            }
+        };
+        quickTestBtn.onclick = runConnectionTest;
         const buttonContainer = document.createElement('div');
         buttonContainer.style.cssText = `
             display: flex;
@@ -16809,61 +18471,50 @@
             saveButton.style.transform = 'translateY(0)';
             saveButton.style.boxShadow = '0 4px 12px rgba(79, 70, 229, 0.2)';
         };
-        saveButton.onclick = () => {
-            const selectedProvider = inputElements['ai-provider'].getValue();
-            const selectedPresetId = (selectedProvider === 'openai') ? inputElements['openai-preset'].getValue() : 'custom';
-            const isPresetSelected = selectedProvider === 'openai' && selectedPresetId !== 'custom';
-            let endpointToSave = inputElements['ai-endpoint'].value.trim();
-            if (selectedProvider === 'openai' && selectedPresetId !== 'custom') {
-                const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === selectedPresetId);
-                if (preset) {
-                    endpointToSave = preset.endpoint;
-                }
-            }
-            const newConfig = {
-                provider: selectedProvider,
-                openaiPreset: selectedPresetId,
-                isPreset: isPresetSelected,
-                endpoint: endpointToSave,
-                apiKey: inputElements['ai-key'].value.trim(),
-                model: inputElements['ai-model'].getValue(),
-                geminiThinkingEnabled: inputElements['gemini-thinking-enabled'].checked,
-                geminiThinkingBudgetMode: inputElements['gemini-thinking-budget-mode'].getValue(),
-                geminiThinkingBudgetCustom: parseInt(inputElements['gemini-thinking-budget-custom'].value, 10) || 8192,
-                temperature: parseFloat(inputElements['ai-temperature'].value),
-                max_tokens: parseInt(inputElements['ai-max-tokens'].value, 10),
-                azureApiVersion: inputElements['ai-azure-apiversion'].value.trim(),
-                disableCorrection: inputElements['ai-disable-correction'].checked,
-                disableMaxTokens: inputElements['ai-disable-max-tokens'].checked,
-                autoScrollEnabled: inputElements['ai-auto-scroll'].checked,
-                visionEnabled: inputElements['ai-vision-enabled'].checked,
-                batchConcurrency: inputElements['ai-batch-concurrency'].value,
-                requestInterval: parseInt(inputElements['ai-request-interval'].value, 10) || 200,
-                xiaoyaAiMode: inputElements['xiaoya-ai-mode'].getValue(),
-                visionProvider: inputElements['vision-provider'].getValue(),
-                visionEndpoint: inputElements['vision-endpoint'].value.trim(),
-                visionApiKey: inputElements['vision-api-key'].value.trim(),
-                visionModel: inputElements['vision-model'].getValue(),
-                audioProcessingMode: inputElements['audio-processing-mode'].getValue(),
-                geminiAnalyzeVideoFramesEnabled: inputElements['gemini-analyze-video-frames-enabled'].checked,
-                sttEnabled: inputElements['stt-enabled'].checked,
-                sttVideoEnabled: inputElements['stt-video-enabled'].checked,
-                sttProvider: inputElements['stt-provider'].getValue(),
-                sttEndpoint: inputElements['stt-endpoint'].value.trim(),
-                sttApiKey: inputElements['stt-api-key'].value.trim(),
-                sttModel: inputElements['stt-model'].value.trim()
-            };
+        saveButton.onclick = async () => {
+            const fullFormConfig = getFormConfig();
+            const { customPrompts: newCustomPrompts, ...newConfig } = fullFormConfig;
             if (isNaN(newConfig.temperature)) newConfig.temperature = 0.7;
             if (isNaN(newConfig.max_tokens) || newConfig.max_tokens <= 0) newConfig.max_tokens = 8000;
-            const newCustomPrompts = {};
-            Object.keys(defaultPrompts).forEach(typeCode => {
-                const textarea = inputElements[`prompt-type-${typeCode}`];
-                if (textarea) {
-                    if (textarea.value.trim() !== defaultPrompts[typeCode].trim()) {
-                        newCustomPrompts[typeCode] = textarea.value;
+
+            if (newConfig.provider !== 'default') {
+                const missing = [];
+                if (!newConfig.endpoint) missing.push('API 地址');
+                if (!newConfig.apiKey) missing.push('API Key');
+                if (!newConfig.model && newConfig.provider !== 'azure') missing.push('模型 ID');
+                if (missing.length > 0) {
+                    const goFix = await showConfirmNotification(
+                        `当前还缺少：<b>${missing.join('、')}</b>，直接保存可能无法正常答题。是否返回补充？`,
+                        {
+                            title: '配置尚未完成',
+                            confirmText: '去补充',
+                            cancelText: '仍然保存',
+                            animation: 'fadeSlide'
+                        }
+                    );
+                    if (goFix) {
+                        switchTab('quick');
+                        return;
                     }
                 }
-            });
+            }
+
+            if (newConfig.visionEnabled && newConfig.provider === 'default' && (newConfig.visionProvider === 'main_model' || !newConfig.visionEndpoint || !newConfig.visionApiKey)) {
+                const goFixVision = await showConfirmNotification(
+                    '小雅内置 AI <b>不支持直接识图</b>。你已开启图像处理，但尚未填写完整的独立视觉模型（API 地址与 Key），开启后也无法识图。是否返回修改？',
+                    {
+                        title: '图像处理配置不完整',
+                        confirmText: '去修改',
+                        cancelText: '仍然保存',
+                        animation: 'fadeSlide'
+                    }
+                );
+                if (goFixVision) {
+                    switchTab('media');
+                    return;
+                }
+            }
+
             localStorage.setItem('aiCustomPrompts', JSON.stringify(newCustomPrompts));
             localStorage.setItem('aiConfig', JSON.stringify(newConfig));
             showNotification('AI 设置已保存！', { type: 'success', animation: 'scale' });
@@ -16950,12 +18601,13 @@
         importButton.onclick = () => {
             showImportModal();
         };
-        buttonContainer.appendChild(exportButton);
-        buttonContainer.appendChild(importButton);
+        backupIoRow.appendChild(exportButton);
+        backupIoRow.appendChild(importButton);
         buttonContainer.appendChild(cancelButton);
         buttonContainer.appendChild(saveButton);
         modal.appendChild(closeButton);
         modal.appendChild(title);
+        modal.appendChild(tabBar);
         modal.appendChild(form);
         modal.appendChild(buttonContainer);
         overlay.appendChild(modal);
@@ -17263,7 +18915,8 @@
             }
         }
         const updateSttFieldsForProvider = () => {
-            const sttProvider = inputElements['stt-provider'].value;
+            const sttProviderEl = inputElements['stt-provider'];
+            const sttProvider = sttProviderEl.getValue ? sttProviderEl.getValue() : sttProviderEl.value;
             const endpointInput = inputElements['stt-endpoint'];
             const modelInput = inputElements['stt-model'];
             const apiKeyInput = inputElements['stt-api-key'];
@@ -17336,6 +18989,9 @@
                 }
                 if (field.id === 'vision-provider') {
                     shouldBeVisible = visionEnabled;
+                }
+                if (field.id === 'xiaoya-ai-mode') {
+                    shouldBeVisible = false;
                 }
                 if (shouldBeVisible) {
                     group.classList.remove('hidden');
@@ -17540,13 +19196,29 @@
             statusElement.className = `status ${statusClass}`;
             suggestionElement.innerHTML = suggestion;
         };
-        inputElements['ai-provider'].addEventListener('change', () => {
-            updateFieldVisibility();
+        inputElements['ai-endpoint'].addEventListener('input', () => {
+            const curProvider = inputElements['ai-provider'].getValue();
+            if (curProvider === 'openai') {
+                const presetId = inputElements['openai-preset'].getValue();
+                const preset = OPENAI_COMPATIBLE_PRESETS.find(p => p.id === presetId);
+                if (preset && preset.id !== 'custom' && inputElements['ai-endpoint'].value.trim() !== preset.endpoint) {
+                    inputElements['openai-preset'].setValue('custom');
+                }
+            }
             updateUrlPreview();
+            syncQuickWizardUI();
         });
-        inputElements['ai-endpoint'].addEventListener('input', updateUrlPreview);
-        inputElements['ai-key'].addEventListener('input', updateUrlPreview);
-        inputElements['ai-model'].addEventListener('input', updateUrlPreview);
+        inputElements['ai-key'].addEventListener('input', () => {
+            updateUrlPreview();
+            syncQuickWizardUI();
+        });
+        const aiModelSearchEl = inputElements['ai-model']?.querySelector('.custom-select-search');
+        if (aiModelSearchEl) {
+            aiModelSearchEl.addEventListener('input', () => {
+                updateUrlPreview();
+                syncQuickWizardUI();
+            });
+        }
         inputElements['ai-azure-apiversion'].addEventListener('input', updateUrlPreview);
         inputElements['ai-disable-correction'].addEventListener('change', updateUrlPreview);
         inputElements['vision-provider'].addEventListener('change', updateFieldVisibility);
@@ -17558,6 +19230,7 @@
         inputElements['stt-provider'].addEventListener('change', updateSttFieldsForProvider);
         updateFieldVisibility();
         updateUrlPreview();
+        syncQuickWizardUI();
         updateSttFieldsForProvider();
         const initialProvider = inputElements['ai-provider'].getValue();
         const audioModeSelect = inputElements['audio-processing-mode'];
