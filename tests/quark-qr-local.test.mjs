@@ -374,6 +374,7 @@ test('QuarkSearchManager._initiateLoginFlow: handles local QR generation failure
     const body = makeEl('body');
     const requestedUrls = [];
     const sandbox = {
+        validateSafeExternalUrl: (url) => url,
         console: { error() {}, log() {} },
         crypto: { randomUUID: () => '11111111-2222-3333-4444-555555555555' },
         setInterval: () => 1,
