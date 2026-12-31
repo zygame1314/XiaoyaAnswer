@@ -20108,6 +20108,456 @@
         container.appendChild(suggestionText);
         return container;
     }
+    const LocalQrEncoder = (() => {
+        const ECC_CODEWORDS_PER_BLOCK_M = [
+            -1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26,
+            26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28
+        ];
+        const NUM_ERROR_CORRECTION_BLOCKS_M = [
+            -1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16,
+            17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49
+        ];
+        const ECL_FORMAT_BITS_M = 0;
+        const PENALTY_N1 = 3;
+        const PENALTY_N2 = 3;
+        const PENALTY_N3 = 40;
+        const PENALTY_N4 = 10;
+
+        function getNumRawDataModules(ver) {
+            let result = (16 * ver + 128) * ver + 64;
+            if (ver >= 2) {
+                const numAlign = Math.floor(ver / 7) + 2;
+                result -= (25 * numAlign - 10) * numAlign - 55;
+                if (ver >= 7) result -= 36;
+            }
+            return result;
+        }
+
+        function getNumDataCodewords(ver) {
+            return Math.floor(getNumRawDataModules(ver) / 8)
+                - ECC_CODEWORDS_PER_BLOCK_M[ver] * NUM_ERROR_CORRECTION_BLOCKS_M[ver];
+        }
+
+        function getAlignmentPatternPositions(ver) {
+            if (ver === 1) return [];
+            const numAlign = Math.floor(ver / 7) + 2;
+            const step = (ver === 32) ? 26 : Math.ceil((ver * 4 + 4) / (numAlign * 2 - 2)) * 2;
+            const result = [6];
+            for (let pos = ver * 4 + 10; result.length < numAlign; pos -= step) {
+                result.splice(1, 0, pos);
+            }
+            return result;
+        }
+
+        function reedSolomonMultiply(x, y) {
+            let z = 0;
+            for (let i = 7; i >= 0; i--) {
+                z = (z << 1) ^ ((z >>> 7) * 0x11D);
+                z ^= ((y >>> i) & 1) * x;
+            }
+            return z;
+        }
+
+        function reedSolomonComputeDivisor(degree) {
+            const result = new Uint8Array(degree);
+            result[degree - 1] = 1;
+            let root = 1;
+            for (let i = 0; i < degree; i++) {
+                for (let j = 0; j < result.length; j++) {
+                    result[j] = reedSolomonMultiply(result[j], root);
+                    if (j + 1 < result.length) result[j] ^= result[j + 1];
+                }
+                root = reedSolomonMultiply(root, 0x02);
+            }
+            return result;
+        }
+
+        function reedSolomonComputeRemainder(data, divisor) {
+            const result = new Uint8Array(divisor.length);
+            for (let i = 0; i < data.length; i++) {
+                const factor = data[i] ^ result[0];
+                result.copyWithin(0, 1);
+                result[result.length - 1] = 0;
+                for (let j = 0; j < divisor.length; j++) {
+                    result[j] ^= reedSolomonMultiply(divisor[j], factor);
+                }
+            }
+            return result;
+        }
+
+        function appendBits(val, len, bb) {
+            for (let i = len - 1; i >= 0; i--) {
+                bb.push((val >>> i) & 1);
+            }
+        }
+
+        function toUtf8Bytes(text) {
+            if (typeof TextEncoder !== 'undefined') {
+                return Array.from(new TextEncoder().encode(text));
+            }
+            const bytes = [];
+            for (let i = 0; i < text.length; i++) {
+                let code = text.charCodeAt(i);
+                if (code < 0x80) {
+                    bytes.push(code);
+                } else if (code < 0x800) {
+                    bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+                } else if (code < 0xD800 || code >= 0xE000) {
+                    bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+                } else {
+                    i++;
+                    code = 0x10000 + (((code & 0x3FF) << 10) | (text.charCodeAt(i) & 0x3FF));
+                    bytes.push(
+                        0xF0 | (code >> 18),
+                        0x80 | ((code >> 12) & 0x3F),
+                        0x80 | ((code >> 6) & 0x3F),
+                        0x80 | (code & 0x3F)
+                    );
+                }
+            }
+            return bytes;
+        }
+
+        function addEccAndInterleave(data, ver) {
+            const numBlocks = NUM_ERROR_CORRECTION_BLOCKS_M[ver];
+            const blockEccLen = ECC_CODEWORDS_PER_BLOCK_M[ver];
+            const rawCodewords = Math.floor(getNumRawDataModules(ver) / 8);
+            const numShortBlocks = numBlocks - (rawCodewords % numBlocks);
+            const shortBlockLen = Math.floor(rawCodewords / numBlocks);
+
+            const blocks = [];
+            const rsDiv = reedSolomonComputeDivisor(blockEccLen);
+            let k = 0;
+            for (let i = 0; i < numBlocks; i++) {
+                const datLen = shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1);
+                const dat = data.slice(k, k + datLen);
+                k += datLen;
+                const ecc = reedSolomonComputeRemainder(dat, rsDiv);
+                if (i < numShortBlocks) dat.push(0);
+                blocks.push(dat.concat(Array.from(ecc)));
+            }
+
+            const result = [];
+            for (let i = 0; i < blocks[0].length; i++) {
+                for (let j = 0; j < blocks.length; j++) {
+                    if (i !== shortBlockLen - blockEccLen || j >= numShortBlocks) {
+                        result.push(blocks[j][i]);
+                    }
+                }
+            }
+            return result;
+        }
+
+        function encode(text) {
+            if (typeof text !== 'string' || text.length === 0) {
+                throw new Error('二维码内容为空');
+            }
+            const bytes = toUtf8Bytes(text);
+            let version = -1;
+            for (let ver = 1; ver <= 40; ver++) {
+                const ccBits = ver <= 9 ? 8 : 16;
+                const dataBitsNeeded = 4 + ccBits + bytes.length * 8;
+                if (dataBitsNeeded <= getNumDataCodewords(ver) * 8) {
+                    version = ver;
+                    break;
+                }
+            }
+            if (version === -1) {
+                throw new Error('二维码内容过长，超出最大容量');
+            }
+
+            const dataCapacityBits = getNumDataCodewords(version) * 8;
+            const bb = [];
+            appendBits(0x4, 4, bb); // Byte mode indicator
+            appendBits(bytes.length, version <= 9 ? 8 : 16, bb);
+            for (let i = 0; i < bytes.length; i++) {
+                appendBits(bytes[i], 8, bb);
+            }
+            appendBits(0, Math.min(4, dataCapacityBits - bb.length), bb);
+            appendBits(0, (8 - (bb.length % 8)) % 8, bb);
+            for (let padByte = 0xEC; bb.length < dataCapacityBits; padByte ^= 0xEC ^ 0x11) {
+                appendBits(padByte, 8, bb);
+            }
+
+            const dataCodewords = new Array(bb.length / 8).fill(0);
+            for (let i = 0; i < bb.length; i++) {
+                dataCodewords[i >>> 3] |= bb[i] << (7 - (i & 7));
+            }
+
+            const allCodewords = addEccAndInterleave(dataCodewords, version);
+            const size = version * 4 + 17;
+            const modules = Array.from({ length: size }, () => new Array(size).fill(false));
+            const isFunction = Array.from({ length: size }, () => new Array(size).fill(false));
+
+            const setFunctionModule = (x, y, isDark) => {
+                modules[y][x] = isDark;
+                isFunction[y][x] = true;
+            };
+
+            const drawFinderPattern = (cx, cy) => {
+                for (let dy = -4; dy <= 4; dy++) {
+                    for (let dx = -4; dx <= 4; dx++) {
+                        const dist = Math.max(Math.abs(dx), Math.abs(dy));
+                        const xx = cx + dx;
+                        const yy = cy + dy;
+                        if (xx >= 0 && xx < size && yy >= 0 && yy < size) {
+                            setFunctionModule(xx, yy, dist !== 2 && dist !== 4);
+                        }
+                    }
+                }
+            };
+
+            const drawAlignmentPattern = (cx, cy) => {
+                for (let dy = -2; dy <= 2; dy++) {
+                    for (let dx = -2; dx <= 2; dx++) {
+                        setFunctionModule(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+                    }
+                }
+            };
+
+            const drawFormatBits = (mask) => {
+                const data = (ECL_FORMAT_BITS_M << 3) | mask;
+                let rem = data;
+                for (let i = 0; i < 10; i++) {
+                    rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+                }
+                const bits = ((data << 10) | rem) ^ 0x5412;
+
+                for (let i = 0; i <= 5; i++) setFunctionModule(8, i, ((bits >>> i) & 1) !== 0);
+                setFunctionModule(8, 7, ((bits >>> 6) & 1) !== 0);
+                setFunctionModule(8, 8, ((bits >>> 7) & 1) !== 0);
+                setFunctionModule(7, 8, ((bits >>> 8) & 1) !== 0);
+                for (let i = 9; i < 15; i++) setFunctionModule(14 - i, 8, ((bits >>> i) & 1) !== 0);
+
+                for (let i = 0; i < 8; i++) setFunctionModule(size - 1 - i, 8, ((bits >>> i) & 1) !== 0);
+                for (let i = 8; i < 15; i++) setFunctionModule(8, size - 15 + i, ((bits >>> i) & 1) !== 0);
+                setFunctionModule(8, size - 8, true);
+            };
+
+            // Timing patterns
+            for (let i = 0; i < size; i++) {
+                setFunctionModule(6, i, i % 2 === 0);
+                setFunctionModule(i, 6, i % 2 === 0);
+            }
+
+            // Finder patterns
+            drawFinderPattern(3, 3);
+            drawFinderPattern(size - 4, 3);
+            drawFinderPattern(3, size - 4);
+
+            // Alignment patterns
+            const alignPatPos = getAlignmentPatternPositions(version);
+            for (let i = 0; i < alignPatPos.length; i++) {
+                for (let j = 0; j < alignPatPos.length; j++) {
+                    if ((i === 0 && j === 0)
+                        || (i === 0 && j === alignPatPos.length - 1)
+                        || (i === alignPatPos.length - 1 && j === 0)) {
+                        continue;
+                    }
+                    drawAlignmentPattern(alignPatPos[i], alignPatPos[j]);
+                }
+            }
+
+            // Reserve format info
+            drawFormatBits(0);
+
+            // Version info (versions 7..40)
+            if (version >= 7) {
+                let rem = version;
+                for (let i = 0; i < 12; i++) {
+                    rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+                }
+                const bits = (version << 12) | rem;
+                for (let i = 0; i < 18; i++) {
+                    const bit = ((bits >>> i) & 1) !== 0;
+                    const a = size - 11 + (i % 3);
+                    const b = Math.floor(i / 3);
+                    setFunctionModule(a, b, bit);
+                    setFunctionModule(b, a, bit);
+                }
+            }
+
+            // Place codewords in zigzag pattern
+            let bitIdx = 0;
+            for (let right = size - 1; right >= 1; right -= 2) {
+                if (right === 6) right = 5;
+                for (let vert = 0; vert < size; vert++) {
+                    for (let j = 0; j < 2; j++) {
+                        const x = right - j;
+                        const upward = ((right + 1) & 2) === 0;
+                        const y = upward ? size - 1 - vert : vert;
+                        if (!isFunction[y][x] && bitIdx < allCodewords.length * 8) {
+                            modules[y][x] = ((allCodewords[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1) !== 0;
+                            bitIdx++;
+                        }
+                    }
+                }
+            }
+
+            const applyMask = (mask) => {
+                for (let y = 0; y < size; y++) {
+                    for (let x = 0; x < size; x++) {
+                        if (isFunction[y][x]) continue;
+                        let invert = false;
+                        switch (mask) {
+                            case 0: invert = (x + y) % 2 === 0; break;
+                            case 1: invert = y % 2 === 0; break;
+                            case 2: invert = x % 3 === 0; break;
+                            case 3: invert = (x + y) % 3 === 0; break;
+                            case 4: invert = (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; break;
+                            case 5: invert = ((x * y) % 2) + ((x * y) % 3) === 0; break;
+                            case 6: invert = (((x * y) % 2) + ((x * y) % 3)) % 2 === 0; break;
+                            case 7: invert = (((x + y) % 2) + ((x * y) % 3)) % 2 === 0; break;
+                        }
+                        if (invert) modules[y][x] = !modules[y][x];
+                    }
+                }
+            };
+
+            const finderPenaltyCountPatterns = (runHistory) => {
+                const n = runHistory[1];
+                const core = n > 0 && runHistory[2] === n && runHistory[3] === n * 3 && runHistory[4] === n && runHistory[5] === n;
+                return (core && runHistory[0] >= n * 4 && runHistory[6] >= n ? 1 : 0)
+                    + (core && runHistory[6] >= n * 4 && runHistory[0] >= n ? 1 : 0);
+            };
+
+            const finderPenaltyAddHistory = (currentRunLength, runHistory) => {
+                if (runHistory[0] === 0) currentRunLength += size;
+                runHistory.pop();
+                runHistory.unshift(currentRunLength);
+            };
+
+            const finderPenaltyTerminateAndCount = (currentRunColor, currentRunLength, runHistory) => {
+                if (currentRunColor) {
+                    finderPenaltyAddHistory(currentRunLength, runHistory);
+                    currentRunLength = 0;
+                }
+                currentRunLength += size;
+                finderPenaltyAddHistory(currentRunLength, runHistory);
+                return finderPenaltyCountPatterns(runHistory);
+            };
+
+            const getPenaltyScore = () => {
+                let result = 0;
+                for (let y = 0; y < size; y++) {
+                    let runColor = false;
+                    let runX = 0;
+                    const runHistory = [0, 0, 0, 0, 0, 0, 0];
+                    for (let x = 0; x < size; x++) {
+                        if (modules[y][x] === runColor) {
+                            runX++;
+                            if (runX === 5) result += PENALTY_N1;
+                            else if (runX > 5) result++;
+                        } else {
+                            finderPenaltyAddHistory(runX, runHistory);
+                            if (!runColor) result += finderPenaltyCountPatterns(runHistory) * PENALTY_N3;
+                            runColor = modules[y][x];
+                            runX = 1;
+                        }
+                    }
+                    result += finderPenaltyTerminateAndCount(runColor, runX, runHistory) * PENALTY_N3;
+                }
+                for (let x = 0; x < size; x++) {
+                    let runColor = false;
+                    let runY = 0;
+                    const runHistory = [0, 0, 0, 0, 0, 0, 0];
+                    for (let y = 0; y < size; y++) {
+                        if (modules[y][x] === runColor) {
+                            runY++;
+                            if (runY === 5) result += PENALTY_N1;
+                            else if (runY > 5) result++;
+                        } else {
+                            finderPenaltyAddHistory(runY, runHistory);
+                            if (!runColor) result += finderPenaltyCountPatterns(runHistory) * PENALTY_N3;
+                            runColor = modules[y][x];
+                            runY = 1;
+                        }
+                    }
+                    result += finderPenaltyTerminateAndCount(runColor, runY, runHistory) * PENALTY_N3;
+                }
+                for (let y = 0; y < size - 1; y++) {
+                    for (let x = 0; x < size - 1; x++) {
+                        const color = modules[y][x];
+                        if (color === modules[y][x + 1] && color === modules[y + 1][x] && color === modules[y + 1][x + 1]) {
+                            result += PENALTY_N2;
+                        }
+                    }
+                }
+                let dark = 0;
+                for (let y = 0; y < size; y++) {
+                    for (let x = 0; x < size; x++) {
+                        if (modules[y][x]) dark++;
+                    }
+                }
+                const total = size * size;
+                const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
+                result += k * PENALTY_N4;
+                return result;
+            };
+
+            let bestMask = 0;
+            let minPenalty = Infinity;
+            for (let m = 0; m < 8; m++) {
+                applyMask(m);
+                drawFormatBits(m);
+                const penalty = getPenaltyScore();
+                if (penalty < minPenalty) {
+                    bestMask = m;
+                    minPenalty = penalty;
+                }
+                applyMask(m);
+            }
+            applyMask(bestMask);
+            drawFormatBits(bestMask);
+
+            return { version, size, mask: bestMask, modules };
+        }
+
+        function createSvgElement(text, pixelSize = 200, quietZone = 4) {
+            const { size, modules } = encode(text);
+            const totalSize = size + quietZone * 2;
+            const svgNs = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(svgNs, 'svg');
+            svg.setAttribute('xmlns', svgNs);
+            svg.setAttribute('viewBox', `0 0 ${totalSize} ${totalSize}`);
+            svg.setAttribute('width', String(pixelSize));
+            svg.setAttribute('height', String(pixelSize));
+            svg.setAttribute('role', 'img');
+            svg.setAttribute('aria-label', 'Quark Login QR Code');
+            svg.setAttribute('shape-rendering', 'crispEdges');
+
+            const bg = document.createElementNS(svgNs, 'rect');
+            bg.setAttribute('width', '100%');
+            bg.setAttribute('height', '100%');
+            bg.setAttribute('fill', '#ffffff');
+            svg.appendChild(bg);
+
+            const pathParts = [];
+            for (let y = 0; y < size; y++) {
+                let x = 0;
+                while (x < size) {
+                    if (modules[y][x]) {
+                        const startX = x;
+                        while (x < size && modules[y][x]) x++;
+                        const runLen = x - startX;
+                        pathParts.push(`M${startX + quietZone},${y + quietZone}h${runLen}v1h-${runLen}z`);
+                    } else {
+                        x++;
+                    }
+                }
+            }
+
+            const path = document.createElementNS(svgNs, 'path');
+            path.setAttribute('d', pathParts.join(''));
+            path.setAttribute('fill', '#000000');
+            svg.appendChild(path);
+
+            return svg;
+        }
+
+        return { encode, createSvgElement };
+    })();
+
     const QuarkSearchManager = {
         SERVICE_TICKET_KEY: 'quark_service_ticket',
         TICKET_EXPIRY_KEY: 'quark_ticket_expiry',
@@ -20261,10 +20711,16 @@
                             transform: scale(1.02);
                             box-shadow: 0 12px 28px rgba(0, 0, 0, 0.15), 0 0 0 2px rgba(99, 102, 241, 0.2) inset;
                         }
-                        #quark-qrcode-container img {
+                        #quark-qrcode-container img,
+                        #quark-qrcode-container canvas,
+                        #quark-qrcode-container svg {
+                            width: 200px;
+                            height: 200px;
+                            box-sizing: border-box;
                             border-radius: 12px;
                             padding: 10px;
                             background: white;
+                            display: block;
                         }
                         .loading-spinner {
                             width: 50px;
@@ -20329,10 +20785,28 @@
                     if (qrTokenData.status !== 2000000) throw new Error('获取二维码Token失败');
                     const qrToken = qrTokenData.data.members.token;
                     const qrContainer = document.getElementById('quark-qrcode-container');
+                    const statusTextEl = document.getElementById('quark-status-text');
                     const ucParams = "uc_param_str=utkpddprfrlo&uc_biz_str=OPT%3ABACK_BTN_STYLE%400%7COPT%3ASAREA%400%7COPT%3AIMMERSIVE%401%7COPT%3AW_PAGE_REFRESH%401";
                     const qrCodeUrl = `https://vt.quark.cn/blm/qk-souti-759/login??${ucParams}&token=${qrToken}`;
-                    qrContainer.innerHTML = `<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrCodeUrl)}" alt="Quark Login QR Code">`;
-                    document.getElementById('quark-status-text').textContent = '等待扫码确认...';
+                    try {
+                        if (!qrContainer) {
+                            throw new Error('未找到二维码容器');
+                        }
+                        if (!LocalQrEncoder || typeof LocalQrEncoder.createSvgElement !== 'function') {
+                            throw new Error('本地二维码生成模块不可用');
+                        }
+                        const qrSvg = LocalQrEncoder.createSvgElement(qrCodeUrl, 200);
+                        qrContainer.textContent = '';
+                        qrContainer.appendChild(qrSvg);
+                    } catch (qrError) {
+                        if (statusTextEl) {
+                            statusTextEl.textContent = '二维码生成失败，请刷新页面后重试。';
+                        }
+                        throw new Error(`本地二维码生成失败: ${qrError?.message || '未知错误'}`);
+                    }
+                    if (statusTextEl) {
+                        statusTextEl.textContent = '等待扫码确认...';
+                    }
                     pollingInterval = setInterval(async () => {
                         try {
                             const stData = await this._gmRequest({
