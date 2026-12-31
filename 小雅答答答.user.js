@@ -645,7 +645,7 @@
             { left: '$', right: '$', display: false }
         ],
         throwOnError: false,
-        trust: true,
+        trust: false,
         ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
         ignoredClasses: ['katex']
     };
@@ -2731,7 +2731,7 @@
                 };
                 const currentType = typeStyles[type] || typeStyles.info;
                 if (icon) icon.textContent = currentType.icon;
-                if (messageContainer) messageContainer.innerHTML = message;
+                if (messageContainer) messageContainer.textContent = message;
                 if (duration > 0) {
                     if (existingNotification.hideTimeout) clearTimeout(existingNotification.hideTimeout);
                     existingNotification.hideTimeout = setTimeout(() => {
@@ -2795,7 +2795,6 @@
         icon.textContent = currentType.icon;
         const messageContainer = document.createElement('div');
         messageContainer.className = 'message-container';
-        messageContainer.innerHTML = highlightedMessage;
         messageContainer.textContent = message;
         messageContainer.style.cssText = 'flex: 1; font-weight: bold;';
         const closeButton = document.createElement('button');
@@ -3740,12 +3739,12 @@
         } catch (error) {
             console.error('检查用量失败:', error);
             if (error.isIdentityMismatch) {
-                contentArea.innerHTML = `<div style="color:#b45309;line-height:1.7;text-align:left;">${error.message}</div>`;
-            } else if (error.message.includes('激活')) {
+                contentArea.innerHTML = `<div style="color:#b45309;line-height:1.7;text-align:left;">${escapeHtml(error.message)}</div>`;
+            } else if (error.message && error.message.includes('激活')) {
                 closeModal();
                 setTimeout(promptActivationCode, 300);
             } else {
-                contentArea.innerHTML = `<div style="color: #ef4444; text-align: center;">获取用量失败：${error.message}</div>`;
+                contentArea.innerHTML = `<div style="color: #ef4444; text-align: center;">获取用量失败：${escapeHtml(error.message)}</div>`;
             }
         }
     }
@@ -5544,6 +5543,23 @@
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
     }
+    function sanitizeUrl(url, allowedProtocols = ['http:', 'https:']) {
+        if (typeof url !== 'string') return null;
+        const trimmed = url.trim();
+        if (!trimmed) return null;
+        try {
+            const origin = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://www.ai-augmented.com';
+            const parsed = new URL(trimmed, origin);
+            if (!allowedProtocols.includes(parsed.protocol.toLowerCase())) {
+                return null;
+            }
+            return parsed.href;
+        } catch (e) {
+            return null;
+        }
+    }
     function wrapWithStyles(html, stylesSet) {
         if (!stylesSet || stylesSet.size === 0) return html;
         let wrapped = html;
@@ -5594,16 +5610,22 @@
             }
         } else if (entityType === 'LINK' || entityType === 'HYPERLINK') {
             const href = data.url || data.href;
-            if (href) {
+            const safeHref = sanitizeUrl(href, ['http:', 'https:', 'mailto:']);
+            if (safeHref) {
                 const targetAttr = data.target ? ` target="${escapeHtmlAttr(data.target)}"` : ' target="_blank"';
-                return `<a href="${escapeHtmlAttr(href)}"${targetAttr} rel="noopener noreferrer">${escapeHtml(rawText) || escapeHtmlAttr(href)}</a>`;
+                return `<a href="${escapeHtmlAttr(safeHref)}"${targetAttr} rel="noopener noreferrer">${escapeHtml(rawText) || escapeHtmlAttr(safeHref)}</a>`;
             }
+            return escapeHtml(rawText || href || '');
         } else if (entityType === 'IMAGE' || entityType === 'IMG') {
             if (data.src) {
-                const src = escapeHtmlAttr(data.src);
-                const alt = escapeHtmlAttr(data.alt || '内容图片');
-                return `<img src="${src}" alt="${alt}" style="max-width:100%; height:auto; border-radius:8px;" />`;
+                const safeSrc = sanitizeUrl(data.src, ['http:', 'https:']);
+                if (safeSrc) {
+                    const src = escapeHtmlAttr(safeSrc);
+                    const alt = escapeHtmlAttr(data.alt || '内容图片');
+                    return `<img src="${src}" alt="${alt}" style="max-width:100%; height:auto; border-radius:8px;" />`;
+                }
             }
+            return escapeHtml(rawText || data.alt || '');
         }
         return escapeHtml(rawText);
     }
@@ -9404,7 +9426,7 @@
                         targetElement.dispatchEvent(event);
                     }
                 } else if ([6].includes(questionTypeNum) && targetElement) {
-                    targetElement.innerHTML = answer.replace(/\n/g, '<br>');
+                    targetElement.innerHTML = escapeHtml(answer).replace(/\n/g, '<br>');
                     updateAnswerWithContent(question, targetElement.innerHTML);
                     targetElement.dispatchEvent(new Event('input', { bubbles: true }));
                 } else if (questionTypeNum === 12 && targetElement) {
@@ -11493,8 +11515,8 @@
                                     tcDiv.style.marginBottom = '8px';
                                     tcDiv.innerHTML = `
                                         <div><strong>用例 ${i + 1}:</strong></div>
-                                        <pre style="margin: 4px 0; padding: 4px; background: #e5e7eb; border-radius: 4px;">输入: ${tc.in}</pre>
-                                        <pre style="margin: 4px 0; padding: 4px; background: #e5e7eb; border-radius: 4px;">输出: ${tc.out}</pre>
+                                        <pre style="margin: 4px 0; padding: 4px; background: #e5e7eb; border-radius: 4px;">输入: ${escapeHtml(tc.in ?? '')}</pre>
+                                        <pre style="margin: 4px 0; padding: 4px; background: #e5e7eb; border-radius: 4px;">输出: ${escapeHtml(tc.out ?? '')}</pre>
                                     `;
                                     testCasesBlock.appendChild(tcDiv);
                                 });
@@ -11955,7 +11977,7 @@
             `;
             const renderRichContent = (content) => {
                 if (!content) return '';
-                let processed = content
+                let processed = escapeHtml(content)
                     .replace(/^### (.*?)$/gm, '<h3>$1</h3>')
                     .replace(/^## (.*?)$/gm, '<h3>$1</h3>')
                     .replace(/^# (.*?)$/gm, '<h3>$1</h3>')
@@ -12003,7 +12025,7 @@
                             { left: "\\(", right: "\\)", display: false }
                         ],
                         throwOnError: false,
-                        trust: true
+                        trust: false
                     });
                     return tempDiv.innerHTML;
                 }
@@ -12318,7 +12340,7 @@
                             color: ${item.color};
                             font-weight: 600;
                         `;
-                        metaTag.innerHTML = `${item.icon} <span>${item.label}: ${item.value}</span>`;
+                        metaTag.innerHTML = `${item.icon} <span>${escapeHtml(item.label)}: ${escapeHtml(item.value)}</span>`;
                         metaInfoBar.appendChild(metaTag);
                     }
                 });
@@ -15858,8 +15880,8 @@
                         item.innerHTML = `
                             <span style="font-size:16px;">📄</span>
                             <div style="flex:1; min-width:0;">
-                                <div style="font-weight:500; color:#374151; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${p.name}</div>
-                                <div style="font-size:11px; color:#9ca3af;">${new Date(p.timestamp).toLocaleString()}</div>
+                                <div style="font-weight:500; color:#374151; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.name)}</div>
+                                <div style="font-size:11px; color:#9ca3af;">${escapeHtml(new Date(p.timestamp).toLocaleString())}</div>
                             </div>
                             <div class="delete-profile-btn" style="
                                 width: 24px; height: 24px; border-radius: 6px;
@@ -15914,7 +15936,7 @@
                             selectedProfileName = p.name;
                             profileSelectTrigger.querySelector('.profile-select-text').innerHTML = `
                                 <span style="font-size:16px;">📄</span>
-                                <span>${p.name}</span>
+                                <span>${escapeHtml(p.name)}</span>
                             `;
                             profileDropdown.style.display = 'none';
                             profileSelectTrigger.querySelector('svg').style.transform = 'rotate(0deg)';
@@ -16077,7 +16099,7 @@
                     selectedProfileName = name;
                     profileSelectTrigger.querySelector('.profile-select-text').innerHTML = `
                         <span style="font-size:16px;">📄</span>
-                        <span>${name}</span>
+                        <span>${escapeHtml(name)}</span>
                     `;
                     showNotification(`✅ 已保存配置: ${name}`, { type: 'success' });
                 });
@@ -16101,7 +16123,7 @@
                 header.style.cssText = 'padding: 20px; border-bottom: 1px solid #e5e7eb; background: #f9fafb;';
                 header.innerHTML = `
                     <h3 style="margin:0; color:#111827; font-size:17px; display:flex; align-items:center; gap:8px;">
-                        <span>${actionType === 'upload' ? '☁️' : actionType === 'delete' ? '🗑️' : '⬇️'}</span> ${title}
+                        <span>${actionType === 'upload' ? '☁️' : actionType === 'delete' ? '🗑️' : '⬇️'}</span> ${escapeHtml(title)}
                     </h3>
                     <p style="margin:4px 0 0 0; color:#6b7280; font-size:13px;">请勾选需要操作的配置档案</p>
                 `;
@@ -16128,8 +16150,8 @@
                     const info = document.createElement('div');
                     info.style.cssText = 'flex: 1; overflow: hidden;';
                     info.innerHTML = `
-                        <div style="font-weight:500; color:#374151;">${item.name}</div>
-                        <div style="font-size:12px; color:#9ca3af;">${new Date(item.timestamp).toLocaleString()}</div>
+                        <div style="font-weight:500; color:#374151;">${escapeHtml(item.name)}</div>
+                        <div style="font-size:12px; color:#9ca3af;">${escapeHtml(new Date(item.timestamp).toLocaleString())}</div>
                     `;
                     row.append(cb, info);
                     listContainer.appendChild(row);
@@ -18860,14 +18882,14 @@
                     else if (resp.status === 429) hint = '账户额度不足、未充值或触发了频率限制。';
                     else if (resp.status === 400) hint = '请求参数或模型名不被该平台支持，请核对模型 ID。';
                     quickTestResult.className = 'quick-test-result error';
-                    quickTestResult.innerHTML = `❌ <b>连接失败（HTTP ${resp.status}）</b>：${hint}<div style="margin-top:4px;font-size:12px;opacity:0.85;">返回信息：${detail || resp.statusText}</div>`;
+                    quickTestResult.innerHTML = `❌ <b>连接失败（HTTP ${escapeHtml(resp.status)}）</b>：${escapeHtml(hint)}<div style="margin-top:4px;font-size:12px;opacity:0.85;">返回信息：${escapeHtml(detail || resp.statusText)}</div>`;
                 }
             } catch (err) {
                 quickTestResult.className = 'quick-test-result error';
                 const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
                 quickTestResult.innerHTML = isTimeout
                     ? '❌ <b>连接超时（15秒）</b>：请检查网络或代理是否能访问该接口地址。'
-                    : `❌ <b>网络或跨域连接失败</b>：${err.message}。如使用海外官方接口请确认代理环境，或检查接口地址是否拼写有误。`;
+                    : `❌ <b>网络或跨域连接失败</b>：${escapeHtml(err.message)}。如使用海外官方接口请确认代理环境，或检查接口地址是否拼写有误。`;
             } finally {
                 quickTestBtn.disabled = false;
                 quickTestBtn.innerHTML = origText;
