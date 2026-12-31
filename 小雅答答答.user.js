@@ -15019,6 +15019,75 @@
             this.saveProfiles(profiles);
         }
     }
+    const modelsDevIndexCache = new WeakMap();
+    function extractModelLeaf(lowerModelId) {
+        const slashIdx = lowerModelId.lastIndexOf('/');
+        const afterSlash = slashIdx === -1 ? lowerModelId : lowerModelId.slice(slashIdx + 1);
+        const colonIdx = afterSlash.lastIndexOf(':');
+        return colonIdx === -1 ? afterSlash : afterSlash.slice(colonIdx + 1);
+    }
+    function getModelsDevIndex(modelsDevData) {
+        let index = modelsDevIndexCache.get(modelsDevData);
+        if (index) return index;
+        const byRawId = new Map();
+        const byLowerId = new Map();
+        const byLeaf = new Map();
+        let maxLeafLength = 0;
+        let providerOrder = 0;
+        for (const providerKey in modelsDevData) {
+            const providerData = modelsDevData[providerKey];
+            const currentProviderOrder = providerOrder++;
+            if (!providerData || !providerData.models) continue;
+            const models = providerData.models;
+            let entryOrder = 0;
+            for (const dbModelId in models) {
+                const modelInfo = models[dbModelId];
+                const hasModelInfo = Boolean(modelInfo);
+                const inputModalities = hasModelInfo ? modelInfo.modalities?.input : null;
+                const entry = {
+                    providerKey,
+                    providerOrder: currentProviderOrder,
+                    entryOrder: entryOrder++,
+                    rawId: dbModelId,
+                    hasModelInfo,
+                    hasVision: Boolean(inputModalities?.includes('image')),
+                    hasMedia: Boolean(inputModalities?.includes('audio') || inputModalities?.includes('video')),
+                    hasTool: Boolean(hasModelInfo && modelInfo.tool_call),
+                    hasReasoning: Boolean(hasModelInfo && modelInfo.reasoning)
+                };
+                if (hasModelInfo) {
+                    let rawList = byRawId.get(dbModelId);
+                    if (!rawList) {
+                        rawList = [];
+                        byRawId.set(dbModelId, rawList);
+                    }
+                    rawList.push(entry);
+                }
+                const lowerDbId = dbModelId.toLowerCase();
+                let lowerList = byLowerId.get(lowerDbId);
+                if (!lowerList) {
+                    byLowerId.set(lowerDbId, [entry]);
+                } else if (lowerList[lowerList.length - 1].providerOrder !== currentProviderOrder) {
+                    lowerList.push(entry);
+                }
+                const dbLeaf = extractModelLeaf(lowerDbId);
+                if (dbLeaf.length >= 2) {
+                    if (dbLeaf.length > maxLeafLength) {
+                        maxLeafLength = dbLeaf.length;
+                    }
+                    let leafList = byLeaf.get(dbLeaf);
+                    if (!leafList) {
+                        byLeaf.set(dbLeaf, [entry]);
+                    } else if (leafList[leafList.length - 1].providerOrder !== currentProviderOrder) {
+                        leafList.push(entry);
+                    }
+                }
+            }
+        }
+        index = { byRawId, byLowerId, byLeaf, maxLeafLength };
+        modelsDevIndexCache.set(modelsDevData, index);
+        return index;
+    }
     function showAISettingsPanel() {
         const OPENAI_COMPATIBLE_PRESETS = [
             {
@@ -18802,43 +18871,59 @@
             let visionVotes = 0;
             let toolVotes = 0;
             let reasoningVotes = 0;
-            let textVotes = 0;
             let mediaVotes = 0;
             let totalMatches = 0;
-            if (modelsDevData) {
-                for (const providerKey in modelsDevData) {
-                    const providerData = modelsDevData[providerKey];
-                    if (providerData && providerData.models) {
-                        let matchedModelInfo = null;
-                        if (providerData.models[modelId]) {
-                            matchedModelInfo = providerData.models[modelId];
-                        }
-                        else {
-                            for (const dbModelId in providerData.models) {
-                                const lowerDbId = dbModelId.toLowerCase();
-                                const userLeaf = lowerM.split('/').pop().split(':').pop();
-                                const dbLeaf = lowerDbId.split('/').pop().split(':').pop();
-                                const isExactMatch = lowerM === lowerDbId;
-                                const isSuffixMatch = lowerM.endsWith('/' + lowerDbId) || lowerM.endsWith(':' + lowerDbId);
-                                const isLeafStartMatch = dbLeaf.length >= 2 && userLeaf.startsWith(dbLeaf);
-                                if (isExactMatch || isSuffixMatch || isLeafStartMatch) {
-                                    matchedModelInfo = providerData.models[dbModelId];
-                                    break;
-                                }
+            if (modelsDevData && typeof modelsDevData === 'object') {
+                const index = getModelsDevIndex(modelsDevData);
+                const userLeaf = extractModelLeaf(lowerM);
+                const matchedByProvider = new Map();
+                const considerFallback = (entries) => {
+                    if (!entries) return;
+                    for (let i = 0; i < entries.length; i++) {
+                        const entry = entries[i];
+                        const existing = matchedByProvider.get(entry.providerOrder);
+                        if (existing) {
+                            if ((existing.rawId === modelId && existing.hasModelInfo) || existing.entryOrder <= entry.entryOrder) {
+                                continue;
                             }
                         }
-                        if (matchedModelInfo) {
-                            totalMatches++;
-                            if (!providerId) {
-                                providerId = providerKey;
-                            }
-                            if (matchedModelInfo.modalities?.input?.includes('image')) visionVotes++;
-                            if (matchedModelInfo.modalities?.input?.includes('text')) textVotes++;
-                            if (matchedModelInfo.modalities?.input?.includes('audio') || matchedModelInfo.modalities?.input?.includes('video')) mediaVotes++;
-                            if (matchedModelInfo.tool_call) toolVotes++;
-                            if (matchedModelInfo.reasoning) reasoningVotes++;
-                        }
+                        matchedByProvider.set(entry.providerOrder, entry);
                     }
+                };
+                const rawEntries = index.byRawId.get(modelId);
+                if (rawEntries) {
+                    for (let i = 0; i < rawEntries.length; i++) {
+                        const entry = rawEntries[i];
+                        matchedByProvider.set(entry.providerOrder, entry);
+                    }
+                }
+                considerFallback(index.byLowerId.get(lowerM));
+                for (let i = 0; i < lowerM.length; i++) {
+                    const ch = lowerM[i];
+                    if (ch === '/' || ch === ':') {
+                        considerFallback(index.byLowerId.get(lowerM.slice(i + 1)));
+                    }
+                }
+                const maxLeafPrefixLen = Math.min(userLeaf.length, index.maxLeafLength);
+                for (let len = 2; len <= maxLeafPrefixLen; len++) {
+                    considerFallback(index.byLeaf.get(userLeaf.slice(0, len)));
+                }
+                let earliestProviderOrder = Infinity;
+                let fallbackProviderId = null;
+                for (const entry of matchedByProvider.values()) {
+                    if (!entry.hasModelInfo) continue;
+                    totalMatches++;
+                    if (!providerId && entry.providerKey && entry.providerOrder < earliestProviderOrder) {
+                        earliestProviderOrder = entry.providerOrder;
+                        fallbackProviderId = entry.providerKey;
+                    }
+                    if (entry.hasVision) visionVotes++;
+                    if (entry.hasMedia) mediaVotes++;
+                    if (entry.hasTool) toolVotes++;
+                    if (entry.hasReasoning) reasoningVotes++;
+                }
+                if (!providerId && fallbackProviderId) {
+                    providerId = fallbackProviderId;
                 }
             }
             if (totalMatches > 0) {
