@@ -13,7 +13,11 @@
 // @grant        GM_info
 // @grant        unsafeWindow
 // @run-at       document-start
-// @connect      *
+// @connect      ai-augmented.com
+// @connect      aliyuncs.com
+// @connect      api.open.uc.cn
+// @connect      page-souti.myquark.cn
+// @connect      models.dev
 // @require      https://cdn.jsdmirror.com/npm/katex@0.16.9/dist/katex.min.js
 // @require      https://cdn.jsdmirror.com/npm/docx@7.1.0/build/index.min.js
 // @require      https://cdn.jsdmirror.com/npm/file-saver@2.0.5/dist/FileSaver.min.js
@@ -41,6 +45,7 @@
     const PLATFORM_TOKEN_CACHE_TTL = 30 * 60 * 1000;
     const PLATFORM_COURSE_ACCESS_CACHE = new Map();
     const PLATFORM_COURSE_ACCESS_TTL = 10 * 60 * 1000;
+    const MEDIA_URL_CACHE = new Map();
     const SUPPORTED_CONTRIBUTION_TYPES = [1, 2, 4, 5, 6, 10, 12, 13];
     function isQuestionSupported(question) {
         if (!question) return false;
@@ -5560,6 +5565,148 @@
             return null;
         }
     }
+    function isPrivateOrLoopbackIpv4(octets) {
+        if (!Array.isArray(octets) || octets.length !== 4) return true;
+        const [a, b, c, d] = octets;
+        if ([a, b, c, d].some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+        if (a === 0) return true;
+        if (a === 10) return true;
+        if (a === 127) return true;
+        if (a === 169 && b === 254) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+    }
+    function parseIpv6Groups(rawIpv6) {
+        const ipv6 = rawIpv6.split('%')[0].toLowerCase();
+        const doubleColonParts = ipv6.split('::');
+        if (doubleColonParts.length > 2) return null;
+        const parseSide = (side) => {
+            if (!side) return [];
+            const tokens = side.split(':');
+            const groups = [];
+            for (let i = 0; i < tokens.length; i++) {
+                const token = tokens[i];
+                if (token.includes('.')) {
+                    if (i !== tokens.length - 1) return null;
+                    const v4Match = token.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+                    if (!v4Match) return null;
+                    const octets = v4Match.slice(1).map(Number);
+                    if (octets.some(n => n > 255)) return null;
+                    groups.push((octets[0] << 8) | octets[1]);
+                    groups.push((octets[2] << 8) | octets[3]);
+                } else {
+                    if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+                    groups.push(parseInt(token, 16));
+                }
+            }
+            return groups;
+        };
+        const left = parseSide(doubleColonParts[0]);
+        if (!left) return null;
+        if (doubleColonParts.length === 1) {
+            return left.length === 8 ? left : null;
+        }
+        const right = parseSide(doubleColonParts[1]);
+        if (!right) return null;
+        const missing = 8 - (left.length + right.length);
+        if (missing < 1) return null;
+        return [...left, ...new Array(missing).fill(0), ...right];
+    }
+    function isPrivateOrLoopbackIpv6(rawIpv6) {
+        const groups = parseIpv6Groups(rawIpv6);
+        if (!groups) return true;
+        const isAllZeroPrefix = groups.slice(0, 7).every(g => g === 0);
+        if (isAllZeroPrefix && (groups[7] === 0 || groups[7] === 1)) {
+            return true;
+        }
+        if ((groups[0] & 0xfe00) === 0xfc00) {
+            return true;
+        }
+        if ((groups[0] & 0xffc0) === 0xfe80) {
+            return true;
+        }
+        const isIpv4Mapped = groups.slice(0, 5).every(g => g === 0) && groups[5] === 0xffff;
+        if (isIpv4Mapped) {
+            const octets = [
+                (groups[6] >> 8) & 0xff,
+                groups[6] & 0xff,
+                (groups[7] >> 8) & 0xff,
+                groups[7] & 0xff
+            ];
+            return isPrivateOrLoopbackIpv4(octets);
+        }
+        return false;
+    }
+    function validateSafeExternalUrl(rawUrl, allowedHostSuffixes = null) {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+            throw new Error('无效的 URL');
+        }
+        let parsed;
+        try {
+            parsed = new URL(rawUrl.trim());
+        } catch (e) {
+            throw new Error('URL 格式无效');
+        }
+        if (parsed.protocol.toLowerCase() !== 'https:') {
+            throw new Error(`不允许的协议: ${parsed.protocol}，仅允许 https:`);
+        }
+        const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+        if (!rawHost) {
+            throw new Error('URL 缺少有效主机名');
+        }
+        if (
+            rawHost === 'localhost' ||
+            rawHost.endsWith('.localhost') ||
+            rawHost.endsWith('.local') ||
+            rawHost.endsWith('.internal')
+        ) {
+            throw new Error(`禁止访问本地或内网主机: ${rawHost}`);
+        }
+        const unwrappedHost = rawHost.startsWith('[') && rawHost.endsWith(']')
+            ? rawHost.slice(1, -1)
+            : rawHost;
+        const ipv4Match = unwrappedHost.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (ipv4Match) {
+            const octets = ipv4Match.slice(1).map(Number);
+            if (isPrivateOrLoopbackIpv4(octets)) {
+                throw new Error(`禁止访问环回或私有 IPv4 地址: ${unwrappedHost}`);
+            }
+        } else if (unwrappedHost.includes(':')) {
+            if (isPrivateOrLoopbackIpv6(unwrappedHost)) {
+                throw new Error(`禁止访问环回或私有 IPv6 地址: ${unwrappedHost}`);
+            }
+        }
+        if (Array.isArray(allowedHostSuffixes) && allowedHostSuffixes.length > 0) {
+            const isAllowed = allowedHostSuffixes.some((entry) => {
+                if (typeof entry !== 'string') return false;
+                const normalized = entry.trim().toLowerCase().replace(/\.+$/, '');
+                if (!normalized) return false;
+                if (normalized.startsWith('.')) {
+                    const bareDomain = normalized.slice(1);
+                    return unwrappedHost === bareDomain || unwrappedHost.endsWith(normalized);
+                }
+                return unwrappedHost === normalized;
+            });
+            if (!isAllowed) {
+                throw new Error(`目标主机不在允许列表中: ${unwrappedHost}`);
+            }
+        }
+        return parsed.href;
+    }
+    function getAllowedMediaHostSuffixes() {
+        const suffixes = ['.ai-augmented.com', '.aliyuncs.com'];
+        try {
+            if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+                const currentHost = window.location.hostname.toLowerCase();
+                if (currentHost && !suffixes.includes(currentHost)) {
+                    suffixes.unshift(currentHost);
+                }
+            }
+        } catch (e) { }
+        return suffixes;
+    }
     function wrapWithStyles(html, stylesSet) {
         if (!stylesSet || stylesSet.size === 0) return html;
         let wrapped = html;
@@ -5704,7 +5851,7 @@
                 const safeAudioUrl = escapeHtmlAttr(audioUrl);
                 return `<audio controls preload="metadata" src="${safeAudioUrl}" style="width: 100%; outline: none;"></audio><div style="margin-top: 10px; text-align: right;"><button id="stt-only-btn-${safeFileId}" data-file-id="${safeFileId}" style="padding: 6px 12px; font-size: 13px; background-color: #4f46e5; color: white; border: none; border-radius: 8px; cursor: pointer; transition: all 0.2s ease;">🎤 仅转录音频</button></div><div id="stt-result-container-${safeFileId}" style="margin-top: 10px; display: none; background-color: #fff; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0;"></div>`;
             };
-            const cachedAudioUrl = sessionStorage.getItem(cacheKey);
+            const cachedAudioUrl = MEDIA_URL_CACHE.get(cacheKey);
             if (cachedAudioUrl) {
                 return `<div style="margin: 10px 0; padding: 12px; background-color: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0;" data-audio-id="${safeFileId}">${buildAudioHtml(cachedAudioUrl)}</div>`;
             }
@@ -5713,7 +5860,7 @@
                 try {
                     const audioUrl = await getAudioUrl(fileId);
                     if (!audioUrl) return;
-                    sessionStorage.setItem(cacheKey, audioUrl);
+                    MEDIA_URL_CACHE.set(cacheKey, audioUrl);
                     const container = document.getElementById(placeholderId);
                     if (container) container.innerHTML = buildAudioHtml(audioUrl);
                 } catch (e) {
@@ -5728,12 +5875,7 @@
             const videoId = String(data.data.video_id);
             const safeVideoId = escapeHtmlAttr(videoId);
             const cacheKey = `video_urls_${videoId}`;
-            let cachedUrls = null;
-            try {
-                cachedUrls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-            } catch (error) {
-                cachedUrls = null;
-            }
+            const cachedUrls = MEDIA_URL_CACHE.get(cacheKey) || null;
             const sttEnabled = aiConfig.sttEnabled && aiConfig.sttVideoEnabled;
             const buildVideoHtml = (videoUrl) => {
                 const safeVideoUrl = escapeHtmlAttr(videoUrl);
@@ -5756,7 +5898,7 @@
                 try {
                     const urls = await getVideoUrl(videoId);
                     if (urls && urls.videoUrl) {
-                        sessionStorage.setItem(cacheKey, JSON.stringify(urls));
+                        MEDIA_URL_CACHE.set(cacheKey, urls);
                         const container = document.getElementById(placeholderId);
                         if (container) container.innerHTML = buildVideoHtml(urls.videoUrl);
                     } else {
@@ -6318,9 +6460,17 @@
     }
     function gmFetch(url, onProgress) {
         return new Promise((resolve, reject) => {
+            let safeUrl;
+            try {
+                safeUrl = validateSafeExternalUrl(url, getAllowedMediaHostSuffixes());
+            } catch (err) {
+                reject(err);
+                return;
+            }
             GM_xmlhttpRequest({
                 method: 'GET',
-                url: url,
+                url: safeUrl,
+                anonymous: true,
                 responseType: 'arraybuffer',
                 onload: (response) => {
                     if (response.status >= 200 && response.status < 300) {
@@ -8745,7 +8895,8 @@
                 };
                 try {
                     if (!videoUrl) throw new Error("无效的视频URL");
-                    const audioBlob = await extractAndEncodeAudio(videoUrl, updateProgress);
+                    const safeVideoUrl = validateSafeExternalUrl(videoUrl, getAllowedMediaHostSuffixes());
+                    const audioBlob = await extractAndEncodeAudio(safeVideoUrl, updateProgress);
                     if (progressTextSpan) progressTextSpan.textContent = '上传转录中...';
                     const transcription = await callSttApi(audioBlob, aiConfig);
                     const pre = document.createElement('pre');
@@ -12847,7 +12998,7 @@
     }
     async function resolveExportAudioUrl(fileId, mediaCache = null) {
         const cacheKey = `audio_url_${fileId}`;
-        let mediaUrl = sessionStorage.getItem(cacheKey);
+        let mediaUrl = MEDIA_URL_CACHE.get(cacheKey);
         if (mediaUrl) {
             if (mediaCache) mediaCache.set(cacheKey, mediaUrl);
             return mediaUrl;
@@ -12857,7 +13008,7 @@
         }
         mediaUrl = await getAudioUrl(fileId);
         if (mediaUrl) {
-            sessionStorage.setItem(cacheKey, mediaUrl);
+            MEDIA_URL_CACHE.set(cacheKey, mediaUrl);
         }
         if (mediaCache) {
             mediaCache.set(cacheKey, mediaUrl || null);
@@ -12866,12 +13017,7 @@
     }
     async function resolveExportVideoUrl(videoId, mediaCache = null) {
         const cacheKey = `video_urls_${videoId}`;
-        let urls = null;
-        try {
-            urls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-        } catch (err) {
-            urls = null;
-        }
+        let urls = MEDIA_URL_CACHE.get(cacheKey) || null;
         if (urls) {
             if (mediaCache) mediaCache.set(cacheKey, urls);
             return urls && urls.videoUrl ? urls.videoUrl : null;
@@ -12882,7 +13028,7 @@
         }
         urls = await getVideoUrl(videoId);
         if (urls && urls.videoUrl) {
-            sessionStorage.setItem(cacheKey, JSON.stringify(urls));
+            MEDIA_URL_CACHE.set(cacheKey, urls);
         }
         if (mediaCache) {
             mediaCache.set(cacheKey, urls || null);
@@ -12920,18 +13066,13 @@
         }
         for (const fileId of assets.audioIds) {
             const cacheKey = `audio_url_${fileId}`;
-            if (!sessionStorage.getItem(cacheKey) && (!mediaCache || !mediaCache.has(cacheKey))) {
+            if (!MEDIA_URL_CACHE.get(cacheKey) && (!mediaCache || !mediaCache.has(cacheKey))) {
                 tasks.push({ type: 'audio', fileId });
             }
         }
         for (const videoId of assets.videoIds) {
             const cacheKey = `video_urls_${videoId}`;
-            let cachedUrls = null;
-            try {
-                cachedUrls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-            } catch (err) {
-                cachedUrls = null;
-            }
+            const cachedUrls = MEDIA_URL_CACHE.get(cacheKey) || null;
             if (!cachedUrls && (!mediaCache || !mediaCache.has(cacheKey))) {
                 tasks.push({ type: 'video', videoId });
             }
@@ -15295,7 +15436,13 @@
         }
         request(method, path, options = {}) {
             return new Promise((resolve, reject) => {
-                const fullUrl = this.url + path;
+                let fullUrl;
+                try {
+                    fullUrl = validateSafeExternalUrl(this.url + path);
+                } catch (err) {
+                    reject(err);
+                    return;
+                }
                 const headers = {
                     'Authorization': this.auth,
                     ...(options.headers || {})
@@ -15303,6 +15450,7 @@
                 GM_xmlhttpRequest({
                     method: method,
                     url: fullUrl,
+                    anonymous: true,
                     headers: headers,
                     data: options.body,
                     timeout: 20000,
@@ -20416,6 +20564,12 @@
         _captchaScriptLoadingPromise: null,
         _gmRequest: function (details) {
             return new Promise((resolve, reject) => {
+                try {
+                    details.url = validateSafeExternalUrl(details.url, ['api.open.uc.cn', 'page-souti.myquark.cn']);
+                } catch (err) {
+                    reject(err);
+                    return;
+                }
                 if (!details.headers) {
                     details.headers = {};
                 }
@@ -20963,87 +21117,6 @@
                 });
             });
         },
-        _elementToImageBase64: async function (element) {
-            const getStyles = async () => {
-                const cssPromises = Array.from(document.styleSheets).map(sheet => {
-                    return new Promise(resolve => {
-                        if (sheet.href) {
-                            GM_xmlhttpRequest({
-                                method: 'GET',
-                                url: sheet.href,
-                                onload: (response) => resolve(response.responseText),
-                                onerror: (error) => {
-                                    console.warn(`无法加载样式表: ${sheet.href}`, error);
-                                    resolve('');
-                                },
-                                ontimeout: () => {
-                                    console.warn(`加载样式表超时: ${sheet.href}`);
-                                    resolve('');
-                                }
-                            });
-                        } else {
-                            try {
-                                resolve(Array.from(sheet.cssRules).map(rule => rule.cssText).join('\n'));
-                            } catch (e) {
-                                console.warn("读取内联样式规则失败，将直接使用textContent。", e);
-                                resolve(sheet.ownerNode.textContent || '');
-                            }
-                        }
-                    });
-                });
-                const cssTexts = await Promise.all(cssPromises);
-                return cssTexts.join('\n');
-            };
-            const rect = element.getBoundingClientRect();
-            const width = rect.width;
-            const height = rect.height;
-            const clonedElement = element.cloneNode(true);
-            clonedElement.style.backgroundColor = '#FFFFFF';
-            clonedElement.querySelectorAll('script').forEach(s => s.remove());
-            const allDescendants = clonedElement.querySelectorAll('*');
-            allDescendants.forEach(el => {
-                for (const attr of el.attributes) {
-                    if (attr.name.startsWith('on')) {
-                        el.removeAttribute(attr.name);
-                    }
-                }
-            });
-            const styles = await getStyles();
-            const cleanedStyles = styles.replace(/@import url\(.*?\);/g, '');
-            const svgString = `
-                <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-                    <foreignObject width="100%" height="100%">
-                        <div xmlns="http://www.w3.org/1999/xhtml" style="width: 100%; height: 100%;">
-                            <style>${cleanedStyles}</style>
-                            ${clonedElement.outerHTML}
-                        </div>
-                    </foreignObject>
-                </svg>
-            `;
-            const svgDataUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgString)));
-            return new Promise((resolve, reject) => {
-                const img = new Image();
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const scale = 2;
-                    canvas.width = width * scale;
-                    canvas.height = height * scale;
-                    const ctx = canvas.getContext('2d');
-                    ctx.fillStyle = '#FFFFFF';
-                    ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.scale(scale, scale);
-                    ctx.drawImage(img, 0, 0);
-                    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.9);
-                    resolve(jpegDataUrl);
-                };
-                img.onerror = (e) => {
-                    console.error("SVG图像加载失败，这通常是因为SVG内容或其引用的资源存在安全问题或错误。", e);
-                    console.log("生成的SVG Data URL (部分):", svgDataUrl.substring(0, 200) + "...");
-                    reject(new Error('无法将SVG加载为图像，请检查控制台以获取详细信息'));
-                };
-                img.src = svgDataUrl;
-            });
-        },
         search: async function (questionElement, questionData) {
             let serviceTicket = this._getServiceTicket();
             if (!serviceTicket) {
@@ -21205,6 +21278,7 @@
             GM_xmlhttpRequest({
                 method: "GET",
                 url: "https://models.dev/api.json",
+                anonymous: true,
                 onload: function (response) {
                     if (response.status >= 200 && response.status < 300) {
                         try {
