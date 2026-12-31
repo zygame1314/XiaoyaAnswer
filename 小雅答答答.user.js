@@ -12624,6 +12624,314 @@
             });
         });
     }
+    const EXPORT_ASSET_CONCURRENCY = 6;
+    function collectExportRichTextFields(paperDescription, answerData) {
+        const fields = [];
+        if (paperDescription && paperDescription !== '{}' && !isEmptyRichText(paperDescription)) {
+            fields.push(paperDescription);
+        }
+        if (!Array.isArray(answerData)) {
+            return fields;
+        }
+        for (const question of answerData) {
+            if (!question || typeof question !== 'object') continue;
+            if (question.title) {
+                fields.push(question.title);
+            }
+            const items = Array.isArray(question.answer_items) ? question.answer_items : [];
+            switch (question.type) {
+                case 1:
+                case 2:
+                case 12:
+                    for (const item of items) {
+                        if (item && item.value) {
+                            fields.push(item.value);
+                        }
+                    }
+                    break;
+                case 6:
+                    for (const item of items) {
+                        if (item && item.answer) {
+                            fields.push(item.answer);
+                        }
+                    }
+                    break;
+                case 9:
+                    if (Array.isArray(question.subQuestions)) {
+                        for (const subQuestion of question.subQuestions) {
+                            if (!subQuestion || typeof subQuestion !== 'object') continue;
+                            if (subQuestion.title) {
+                                fields.push(subQuestion.title);
+                            }
+                            if ((subQuestion.type === 1 || subQuestion.type === 2) && Array.isArray(subQuestion.answer_items)) {
+                                for (const subItem of subQuestion.answer_items) {
+                                    if (subItem && subItem.value) {
+                                        fields.push(subItem.value);
+                                    }
+                                }
+                            }
+                            if (subQuestion.description && subQuestion.description !== '{}') {
+                                fields.push(subQuestion.description);
+                            }
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+            if (question.type !== 9 && question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
+                fields.push(question.description);
+            }
+        }
+        return fields;
+    }
+    function collectExportAssets(richTextFields, options = {}) {
+        const {
+            includeLatex = true,
+            includeImages = true,
+            includeAudio = true,
+            includeVideo = true,
+        } = options;
+        const latexMap = new Map();
+        const imageIds = new Set();
+        const audioIds = new Map();
+        const videoIds = new Map();
+        const addLatex = (tex, display) => {
+            if (!includeLatex || !tex || typeof tex !== 'string') return;
+            const normalized = tex.trim();
+            if (!normalized) return;
+            const isDisplay = Boolean(display);
+            const cacheKey = `${isDisplay ? 'D' : 'I'}|${normalized}`;
+            if (!latexMap.has(cacheKey)) {
+                latexMap.set(cacheKey, { tex: normalized, display: isDisplay, cacheKey });
+            }
+        };
+        for (const content of richTextFields) {
+            if (!content || typeof content !== 'string' || content === '{}' || isEmptyRichText(content)) {
+                continue;
+            }
+            let jsonContent;
+            try {
+                jsonContent = JSON.parse(content);
+            } catch (e) {
+                continue;
+            }
+            if (!jsonContent || !Array.isArray(jsonContent.blocks)) {
+                continue;
+            }
+            const entityMap = jsonContent.entityMap || {};
+            for (const block of jsonContent.blocks) {
+                if (!block) continue;
+                if (block.type === 'atomic' && block.data) {
+                    const mathAtomic = getMathInfoFromAtomicBlock(block);
+                    if (mathAtomic) {
+                        addLatex(mathAtomic.tex, mathAtomic.display);
+                        continue;
+                    }
+                    if (block.data.type === 'IMAGE') {
+                        if (includeImages) {
+                            const imageSrc = block.data.src;
+                            const fileIdMatch = imageSrc && String(imageSrc).match(/.*cloud\/file_access\/(\d+)/);
+                            if (fileIdMatch && fileIdMatch[1]) {
+                                imageIds.add(fileIdMatch[1]);
+                            }
+                        }
+                        continue;
+                    }
+                    if (block.data.type === 'AUDIO') {
+                        if (includeAudio && block.data.data && block.data.data.quote_id) {
+                            const rawId = block.data.data.quote_id;
+                            const key = String(rawId);
+                            if (!audioIds.has(key)) {
+                                audioIds.set(key, rawId);
+                            }
+                        }
+                        continue;
+                    }
+                    if (block.data.type === 'VIDEO') {
+                        if (includeVideo && block.data.data && block.data.data.video_id) {
+                            const rawId = block.data.data.video_id;
+                            const key = String(rawId);
+                            if (!videoIds.has(key)) {
+                                videoIds.set(key, rawId);
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if (includeLatex) {
+                    const segments = extractSegmentsFromBlock(block, entityMap);
+                    for (const segment of segments) {
+                        if (segment.type === 'inlineMath') {
+                            addLatex(segment.text, false);
+                        } else if (segment.type === 'displayMath') {
+                            addLatex(segment.text, true);
+                        }
+                    }
+                }
+            }
+        }
+        return {
+            latex: Array.from(latexMap.values()),
+            imageIds: Array.from(imageIds),
+            audioIds: Array.from(audioIds.values()),
+            videoIds: Array.from(videoIds.values()),
+        };
+    }
+    async function fetchAndDecodeExportImage(fileId) {
+        const imageUrl = `${window.location.origin}/api/jx-oresource/cloud/file_access/${fileId}`;
+        const imageData = await fetchImageData(imageUrl);
+        if (!imageData) {
+            return null;
+        }
+        try {
+            const imageSize = await getImageSize(imageData);
+            if (!imageSize) {
+                return null;
+            }
+            return { data: imageData, size: imageSize };
+        } catch (error) {
+            console.error(`解析图片尺寸失败 (fileId: ${fileId}):`, error);
+            return null;
+        }
+    }
+    async function resolveExportAudioUrl(fileId, mediaCache = null) {
+        const cacheKey = `audio_url_${fileId}`;
+        let mediaUrl = sessionStorage.getItem(cacheKey);
+        if (mediaUrl) {
+            if (mediaCache) mediaCache.set(cacheKey, mediaUrl);
+            return mediaUrl;
+        }
+        if (mediaCache && mediaCache.has(cacheKey)) {
+            return mediaCache.get(cacheKey);
+        }
+        mediaUrl = await getAudioUrl(fileId);
+        if (mediaUrl) {
+            sessionStorage.setItem(cacheKey, mediaUrl);
+        }
+        if (mediaCache) {
+            mediaCache.set(cacheKey, mediaUrl || null);
+        }
+        return mediaUrl || null;
+    }
+    async function resolveExportVideoUrl(videoId, mediaCache = null) {
+        const cacheKey = `video_urls_${videoId}`;
+        let urls = null;
+        try {
+            urls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+        } catch (err) {
+            urls = null;
+        }
+        if (urls) {
+            if (mediaCache) mediaCache.set(cacheKey, urls);
+            return urls && urls.videoUrl ? urls.videoUrl : null;
+        }
+        if (mediaCache && mediaCache.has(cacheKey)) {
+            const cachedUrls = mediaCache.get(cacheKey);
+            return cachedUrls && cachedUrls.videoUrl ? cachedUrls.videoUrl : null;
+        }
+        urls = await getVideoUrl(videoId);
+        if (urls && urls.videoUrl) {
+            sessionStorage.setItem(cacheKey, JSON.stringify(urls));
+        }
+        if (mediaCache) {
+            mediaCache.set(cacheKey, urls || null);
+        }
+        return urls && urls.videoUrl ? urls.videoUrl : null;
+    }
+    async function prefetchExportAssets(paperDescription, answerData, options = {}) {
+        const {
+            includeLatex = true,
+            includeImages = true,
+            includeAudio = true,
+            includeVideo = true,
+            imageCache = null,
+            mediaCache = null,
+            progress = null,
+            progressLabel = '正在预加载资源',
+        } = options;
+        const fields = collectExportRichTextFields(paperDescription, answerData);
+        const assets = collectExportAssets(fields, {
+            includeLatex,
+            includeImages,
+            includeAudio,
+            includeVideo,
+        });
+        const tasks = [];
+        for (const item of assets.latex) {
+            if (!latexImageCache.has(item.cacheKey)) {
+                tasks.push({ type: 'latex', tex: item.tex, display: item.display });
+            }
+        }
+        for (const fileId of assets.imageIds) {
+            if (!imageCache || !imageCache.has(fileId)) {
+                tasks.push({ type: 'image', fileId });
+            }
+        }
+        for (const fileId of assets.audioIds) {
+            const cacheKey = `audio_url_${fileId}`;
+            if (!sessionStorage.getItem(cacheKey) && (!mediaCache || !mediaCache.has(cacheKey))) {
+                tasks.push({ type: 'audio', fileId });
+            }
+        }
+        for (const videoId of assets.videoIds) {
+            const cacheKey = `video_urls_${videoId}`;
+            let cachedUrls = null;
+            try {
+                cachedUrls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+            } catch (err) {
+                cachedUrls = null;
+            }
+            if (!cachedUrls && (!mediaCache || !mediaCache.has(cacheKey))) {
+                tasks.push({ type: 'video', videoId });
+            }
+        }
+        if (tasks.length === 0) {
+            return;
+        }
+        let completed = 0;
+        if (progress) {
+            progress.update(0, tasks.length, progressLabel, '项');
+        }
+        await asyncPool(EXPORT_ASSET_CONCURRENCY, tasks, async (task) => {
+            try {
+                switch (task.type) {
+                    case 'latex':
+                        await getLatexImage(task.tex, task.display);
+                        break;
+                    case 'image': {
+                        const result = await fetchAndDecodeExportImage(task.fileId);
+                        if (imageCache) {
+                            imageCache.set(task.fileId, result);
+                        }
+                        break;
+                    }
+                    case 'audio':
+                        await resolveExportAudioUrl(task.fileId, mediaCache);
+                        break;
+                    case 'video':
+                        await resolveExportVideoUrl(task.videoId, mediaCache);
+                        break;
+                    default:
+                        break;
+                }
+            } catch (err) {
+                console.warn(`预加载导出资源失败 (${task.type}):`, err);
+                if (task.type === 'image' && imageCache && !imageCache.has(task.fileId)) {
+                    imageCache.set(task.fileId, null);
+                } else if (task.type === 'audio' && mediaCache) {
+                    mediaCache.set(`audio_url_${task.fileId}`, null);
+                } else if (task.type === 'video' && mediaCache) {
+                    mediaCache.set(`video_urls_${task.videoId}`, null);
+                }
+            } finally {
+                completed++;
+                if (progress) {
+                    progress.update(completed, tasks.length, progressLabel, '项');
+                }
+            }
+        });
+    }
     async function exportHomework() {
         console.log('调用 exportHomework 函数');
         if (!(await ensureCurrentTaskDataLoaded('导出 Word'))) {
@@ -12643,12 +12951,24 @@
         const paperDescription = localStorage.getItem('paperDescription');
         const progress = createProgressBar();
         progress.show();
+        const imageCache = new Map();
+        const mediaCache = new Map();
         try {
             const docContent = [];
             showNotification('开始导出作业，正在准备内容...', {
                 type: 'info',
                 keywords: ['导出', '准备'],
                 animation: 'scale'
+            });
+            await prefetchExportAssets(paperDescription, answerData, {
+                includeLatex: true,
+                includeImages: true,
+                includeAudio: true,
+                includeVideo: true,
+                imageCache,
+                mediaCache,
+                progress,
+                progressLabel: '正在预加载资源',
             });
             docContent.push(
                 new Paragraph({
@@ -12672,7 +12992,7 @@
                     style: "Heading1",
                     spacing: { before: 400, after: 200 },
                 }));
-                const descriptionParagraphs = await parseRichTextToParagraphs(paperDescription);
+                const descriptionParagraphs = await parseRichTextToParagraphs(paperDescription, imageCache, mediaCache);
                 docContent.push(...descriptionParagraphs);
                 docContent.push(new Paragraph({
                     children: [new TextRun("__________________________________________________________")],
@@ -12689,7 +13009,7 @@
                 try {
                     const question = answerData[index];
                     const questionNumber = `${index + 1}、`;
-                    const titleRuns = await parseRichTextToRuns(question.title);
+                    const titleRuns = await parseRichTextToRuns(question.title, imageCache, mediaCache);
                     const titleParagraph = new Paragraph({
                         children: [
                             new TextRun({
@@ -12709,7 +13029,7 @@
                                     content: item.value,
                                 }));
                                 for (const option of options) {
-                                    const optionRuns = await parseRichTextToRuns(option.content);
+                                    const optionRuns = await parseRichTextToRuns(option.content, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: `${option.letter}. `, bold: true }),
@@ -12727,7 +13047,7 @@
                                         children: [new TextRun({ text: '解析：', bold: true })],
                                         spacing: { before: 100, after: 0 },
                                     }));
-                                    const descriptionParagraphs = await parseRichTextToParagraphs(question.description);
+                                    const descriptionParagraphs = await parseRichTextToParagraphs(question.description, imageCache, mediaCache);
                                     docContent.push(...descriptionParagraphs);
                                 }
                                 break;
@@ -12737,7 +13057,7 @@
                                 const isCorrect = question.answer_items.some(item => item.answer_checked === 2 && (item.value === '正确' || item.value.toLowerCase() === 'true'));
                                 docContent.push(new Paragraph({ text: `答案：${isCorrect ? '对' : '错'}`, spacing: { before: 100, after: 100 } }));
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: '解析：', bold: true }),
@@ -12755,7 +13075,7 @@
                                 const answers = question.answer_items.map(item => parseRichTextToPlainText(item.answer)).join(' | ');
                                 docContent.push(new Paragraph({ text: `答案：${answers}`, spacing: { before: 100, after: 100 } }));
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: '解析：', bold: true }),
@@ -12769,7 +13089,7 @@
                         case 6:
                             {
                                 for (const item of question.answer_items) {
-                                    const answerRuns = await parseRichTextToRuns(item.answer);
+                                    const answerRuns = await parseRichTextToRuns(item.answer, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: '答案：', bold: true }),
@@ -12779,7 +13099,7 @@
                                     }));
                                 }
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: '解析：', bold: true }),
@@ -12796,7 +13116,7 @@
                                     for (let subIndex = 0; subIndex < question.subQuestions.length; subIndex++) {
                                         const subQuestion = question.subQuestions[subIndex];
                                         const subQuestionNumber = `${index + 1}.${subIndex + 1}、`;
-                                        const subTitleRuns = await parseRichTextToRuns(subQuestion.title);
+                                        const subTitleRuns = await parseRichTextToRuns(subQuestion.title, imageCache, mediaCache);
                                         docContent.push(
                                             new Paragraph({
                                                 children: [
@@ -12814,7 +13134,7 @@
                                             case 2: {
                                                 for (const [idx, item] of subQuestion.answer_items.entries()) {
                                                     const optionLetter = String.fromCharCode(65 + idx);
-                                                    const optionRuns = await parseRichTextToRuns(item.value);
+                                                    const optionRuns = await parseRichTextToRuns(item.value, imageCache, mediaCache);
                                                     const optionParagraph = new Paragraph({
                                                         children: [
                                                             new TextRun({
@@ -12888,7 +13208,7 @@
                                             }
                                         }
                                         if (subQuestion.description && subQuestion.description !== '{}') {
-                                            const descriptionRuns = await parseRichTextToRuns(subQuestion.description);
+                                            const descriptionRuns = await parseRichTextToRuns(subQuestion.description, imageCache, mediaCache);
                                             docContent.push(
                                                 new Paragraph({
                                                     children: [
@@ -12949,7 +13269,7 @@
                                     }
                                 }
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     const descriptionParagraph = new Paragraph({
                                         children: [
                                             new TextRun({ text: '解析：', bold: true }),
@@ -12972,7 +13292,7 @@
                                     };
                                 });
                                 for (const option of options) {
-                                    const optionRuns = await parseRichTextToRuns(option.content);
+                                    const optionRuns = await parseRichTextToRuns(option.content, imageCache, mediaCache);
                                     const optionParagraph = new Paragraph({
                                         children: [
                                             new TextRun({
@@ -12996,7 +13316,7 @@
                                     })
                                 );
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     const descriptionParagraph = new Paragraph({
                                         children: [
                                             new TextRun({
@@ -13045,7 +13365,7 @@
                                     })
                                 );
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     const descriptionParagraph = new Paragraph({
                                         children: [
                                             new TextRun({
@@ -13067,7 +13387,7 @@
                                     spacing: { before: 100, after: 100 },
                                 }));
                                 if (question.description && question.description !== '{}' && !isEmptyRichText(question.description)) {
-                                    const descriptionRuns = await parseRichTextToRuns(question.description);
+                                    const descriptionRuns = await parseRichTextToRuns(question.description, imageCache, mediaCache);
                                     docContent.push(new Paragraph({
                                         children: [
                                             new TextRun({ text: '解析：', bold: true }),
@@ -13153,6 +13473,9 @@
                 keywords: ['导出', '失败', '日志'],
                 animation: 'scale'
             });
+        } finally {
+            imageCache.clear();
+            mediaCache.clear();
         }
     }
     function mdEscape(text) {
@@ -13193,7 +13516,7 @@
         }
         return `$$\n${trimmed}\n$$`;
     }
-    async function parseRichTextToMarkdown(content) {
+    async function parseRichTextToMarkdown(content, mediaCache = null) {
         if (!content || typeof content !== 'string' || content === '{}' || isEmptyRichText(content)) {
             return '';
         }
@@ -13237,26 +13560,10 @@
                         let mediaUrl = null;
                         if (block.data.type === 'AUDIO' && block.data.data && block.data.data.quote_id) {
                             const fileId = block.data.data.quote_id;
-                            const cacheKey = `audio_url_${fileId}`;
-                            mediaUrl = sessionStorage.getItem(cacheKey);
-                            if (!mediaUrl) {
-                                mediaUrl = await getAudioUrl(fileId);
-                                if (mediaUrl) sessionStorage.setItem(cacheKey, mediaUrl);
-                            }
+                            mediaUrl = await resolveExportAudioUrl(fileId, mediaCache);
                         } else if (block.data.type === 'VIDEO' && block.data.data && block.data.data.video_id) {
                             const videoId = block.data.data.video_id;
-                            const cacheKey = `video_urls_${videoId}`;
-                            let urls = null;
-                            try {
-                                urls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-                            } catch (err) {
-                                urls = null;
-                            }
-                            if (!urls) {
-                                urls = await getVideoUrl(videoId);
-                                if (urls && urls.videoUrl) sessionStorage.setItem(cacheKey, JSON.stringify(urls));
-                            }
-                            mediaUrl = urls && urls.videoUrl ? urls.videoUrl : null;
+                            mediaUrl = await resolveExportVideoUrl(videoId, mediaCache);
                         }
                         if (!mediaUrl) {
                             const fallbackSrc = block.data.src || block.data.url || (block.data.data && (block.data.data.src || block.data.data.url));
@@ -13349,15 +13656,25 @@
         const paperDescription = localStorage.getItem('paperDescription');
         const progress = createProgressBar();
         progress.show();
+        const mediaCache = new Map();
         try {
             const lines = [];
             showNotification('开始导出 Markdown，正在准备内容...', { type: 'info', animation: 'scale' });
+            await prefetchExportAssets(paperDescription, answerData, {
+                includeLatex: false,
+                includeImages: false,
+                includeAudio: true,
+                includeVideo: true,
+                mediaCache,
+                progress,
+                progressLabel: '正在预加载媒体链接',
+            });
             lines.push(`# ${mdEscape(assignmentTitle)}`);
             lines.push(`> 导出时间：${new Date().toLocaleString()}`);
             if (paperDescription && paperDescription !== '{}' && !isEmptyRichText(paperDescription)) {
                 progress.update(0, answerData.length, '正在处理头部信息');
                 lines.push('', '## 作业说明 / 公共材料');
-                const descMd = await parseRichTextToMarkdown(paperDescription);
+                const descMd = await parseRichTextToMarkdown(paperDescription, mediaCache);
                 if (descMd) lines.push(descMd, '', '---', '');
             }
             for (let index = 0; index < answerData.length; index++) {
@@ -13365,7 +13682,7 @@
                 const qNo = `${index + 1}`;
                 const titlePlain = parseRichTextToPlainText(q.title);
                 lines.push('', `### ${qNo}. ${mdEscape(titlePlain)}`);
-                const titleMdFull = await parseRichTextToMarkdown(q.title);
+                const titleMdFull = await parseRichTextToMarkdown(q.title, mediaCache);
                 if (titleMdFull && titleMdFull.trim() !== mdEscape(titlePlain).trim()) {
                     lines.push(titleMdFull);
                 }
@@ -13377,7 +13694,7 @@
                             content: item.value,
                         }));
                         for (const opt of options) {
-                            const md = await parseRichTextToMarkdown(opt.content);
+                            const md = await parseRichTextToMarkdown(opt.content, mediaCache);
                             const mdLines = (md || '').split(/\r?\n/);
                             lines.push(`- ${opt.letter}. ${mdLines[0] || ''}`);
                             if (mdLines.length > 1) lines.push(...mdLines.slice(1).map(l => `  ${l}`));
@@ -13388,7 +13705,7 @@
                             .join('');
                         lines.push(``, `答案：${correct}`);
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13400,7 +13717,7 @@
                         const isCorrect = q.answer_items.some(item => item.answer_checked === 2 && (item.value === '正确' || String(item.value).toLowerCase() === 'true'));
                         lines.push(``, `答案：${isCorrect ? '对' : '错'}`);
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13414,7 +13731,7 @@
                         const answers = q.answer_items.map(item => mdEscape(parseRichTextToPlainText(item.answer))).join(' | ');
                         lines.push(`答案：${answers}`);
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13424,14 +13741,14 @@
                     }
                     case 6: {
                         for (const item of q.answer_items) {
-                            const a = await parseRichTextToMarkdown(item.answer);
+                            const a = await parseRichTextToMarkdown(item.answer, mediaCache);
                             if (a) {
                                 lines.push('答案：');
                                 lines.push(a);
                             }
                         }
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13446,7 +13763,7 @@
                                 lines.push('', `#### ${index + 1}.${si + 1}`);
                                 const stPlain = parseRichTextToPlainText(sq.title);
                                 lines.push(mdEscape(stPlain));
-                                const stMd = await parseRichTextToMarkdown(sq.title);
+                                const stMd = await parseRichTextToMarkdown(sq.title, mediaCache);
                                 if (stMd && stMd.trim() !== mdEscape(stPlain).trim()) {
                                     lines.push(stMd);
                                 }
@@ -13455,7 +13772,7 @@
                                     case 2: {
                                         for (const [idx, item] of sq.answer_items.entries()) {
                                             const letter = String.fromCharCode(65 + idx);
-                                            const md = await parseRichTextToMarkdown(item.value);
+                                            const md = await parseRichTextToMarkdown(item.value, mediaCache);
                                             const mdLines = (md || '').split(/\r?\n/);
                                             lines.push(`- ${letter}. ${mdLines[0] || ''}`);
                                             if (mdLines.length > 1) lines.push(...mdLines.slice(1).map(l => `  ${l}`));
@@ -13486,7 +13803,7 @@
                                     }
                                 }
                                 if (sq.description && sq.description !== '{}') {
-                                    const d = await parseRichTextToMarkdown(sq.description);
+                                    const d = await parseRichTextToMarkdown(sq.description, mediaCache);
                                     if (d) {
                                         lines.push('> 解析：');
                                         d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13521,7 +13838,7 @@
                             }
                         }
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13536,7 +13853,7 @@
                             originalIndex: idx,
                         }));
                         for (const opt of options) {
-                            const md = await parseRichTextToMarkdown(opt.content);
+                            const md = await parseRichTextToMarkdown(opt.content, mediaCache);
                             const mdLines = (md || '').split(/\r?\n/);
                             lines.push(`- ${opt.letter}. ${mdLines[0] || ''}`);
                             if (mdLines.length > 1) lines.push(...mdLines.slice(1).map(l => `  ${l}`));
@@ -13545,7 +13862,7 @@
                         const answerLetters = sorted.map(item => String.fromCharCode(65 + q.answer_items.indexOf(item))).join('');
                         lines.push(`答案：${answerLetters}`);
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13577,7 +13894,7 @@
                         }).join('|');
                         lines.push(`答案：${answerText}`);
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13588,7 +13905,7 @@
                     default: {
                         lines.push('该题型暂不支持查看答案。');
                         if (q.description && q.description !== '{}' && !isEmptyRichText(q.description)) {
-                            const d = await parseRichTextToMarkdown(q.description);
+                            const d = await parseRichTextToMarkdown(q.description, mediaCache);
                             if (d) {
                                 lines.push('> 解析：');
                                 d.split(/\r?\n/).forEach(l => lines.push(`> ${l}`));
@@ -13609,6 +13926,8 @@
             progress.hide();
             console.error('导出 Markdown 时发生错误:', error);
             showNotification('导出 Markdown 失败，请查看控制台日志。', { type: 'error', animation: 'scale' });
+        } finally {
+            mediaCache.clear();
         }
     }
     function extractTexContent(source) {
@@ -13709,7 +14028,7 @@
         });
         return segments;
     }
-    async function parseRichTextToParagraphs(content) {
+    async function parseRichTextToParagraphs(content, imageCache = null, mediaCache = null) {
         if (!content || typeof content !== 'string' || content === '{}' || isEmptyRichText(content)) {
             return [];
         }
@@ -13761,26 +14080,25 @@
                         const fileIdMatch = imageSrc && imageSrc.match(/.*cloud\/file_access\/(\d+)/);
                         if (fileIdMatch && fileIdMatch[1]) {
                             const fileId = fileIdMatch[1];
-                            const randomParam = Date.now();
-                            const imageUrl = `${window.location.origin}/api/jx-oresource/cloud/file_access/${fileId}?random=${randomParam}`;
-                            const imageData = await fetchImageData(imageUrl);
-                            if (imageData) {
-                                const imageSize = await getImageSize(imageData);
-                                if (imageSize) {
-                                    let { width, height } = imageSize;
-                                    const maxWidth = 450;
-                                    if (width > maxWidth) {
-                                        const ratio = maxWidth / width;
-                                        width = maxWidth;
-                                        height = height * ratio;
-                                    }
-                                    paragraphs.push(new Paragraph({
-                                        children: [new ImageRun({ data: imageData, transformation: { width, height } })],
-                                        alignment: AlignmentType.CENTER,
-                                    }));
-                                } else {
-                                    paragraphs.push(new Paragraph({ text: '[图片加载失败]' }));
+                            let cachedImage = imageCache && imageCache.has(fileId) ? imageCache.get(fileId) : undefined;
+                            if (cachedImage === undefined) {
+                                cachedImage = await fetchAndDecodeExportImage(fileId);
+                                if (imageCache) {
+                                    imageCache.set(fileId, cachedImage);
                                 }
+                            }
+                            if (cachedImage && cachedImage.data && cachedImage.size) {
+                                let { width, height } = cachedImage.size;
+                                const maxWidth = 450;
+                                if (width > maxWidth) {
+                                    const ratio = maxWidth / width;
+                                    width = maxWidth;
+                                    height = height * ratio;
+                                }
+                                paragraphs.push(new Paragraph({
+                                    children: [new ImageRun({ data: cachedImage.data, transformation: { width, height } })],
+                                    alignment: AlignmentType.CENTER,
+                                }));
                             } else {
                                 paragraphs.push(new Paragraph({ text: '[图片加载失败]' }));
                             }
@@ -13793,26 +14111,10 @@
                         let mediaUrl = null;
                         if (block.data.type === 'AUDIO' && block.data.data && block.data.data.quote_id) {
                             const fileId = block.data.data.quote_id;
-                            const cacheKey = `audio_url_${fileId}`;
-                            mediaUrl = sessionStorage.getItem(cacheKey);
-                            if (!mediaUrl) {
-                                mediaUrl = await getAudioUrl(fileId);
-                                if (mediaUrl) sessionStorage.setItem(cacheKey, mediaUrl);
-                            }
+                            mediaUrl = await resolveExportAudioUrl(fileId, mediaCache);
                         } else if (block.data.type === 'VIDEO' && block.data.data && block.data.data.video_id) {
                             const videoId = block.data.data.video_id;
-                            const cacheKey = `video_urls_${videoId}`;
-                            let urls = null;
-                            try {
-                                urls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-                            } catch (err) {
-                                urls = null;
-                            }
-                            if (!urls) {
-                                urls = await getVideoUrl(videoId);
-                                if (urls && urls.videoUrl) sessionStorage.setItem(cacheKey, JSON.stringify(urls));
-                            }
-                            mediaUrl = urls && urls.videoUrl ? urls.videoUrl : null;
+                            mediaUrl = await resolveExportVideoUrl(videoId, mediaCache);
                         }
                         if (!mediaUrl) {
                             const fallbackSrc = block.data.src || block.data.url || (block.data.data && (block.data.data.src || block.data.data.url));
@@ -13906,7 +14208,7 @@
         }
         return paragraphs;
     }
-    async function parseRichTextToRuns(content) {
+    async function parseRichTextToRuns(content, imageCache = null, mediaCache = null) {
         if (!content || typeof content !== 'string' || content === '{}' || isEmptyRichText(content)) {
             return [];
         }
@@ -13960,23 +14262,22 @@
                         const fileIdMatch = imageSrc && imageSrc.match(/.*cloud\/file_access\/(\d+)/);
                         if (fileIdMatch && fileIdMatch[1]) {
                             const fileId = fileIdMatch[1];
-                            const randomParam = Date.now();
-                            const imageUrl = `${window.location.origin}/api/jx-oresource/cloud/file_access/${fileId}?random=${randomParam}`;
-                            const imageData = await fetchImageData(imageUrl);
-                            if (imageData) {
-                                const imageSize = await getImageSize(imageData);
-                                if (imageSize) {
-                                    let { width, height } = imageSize;
-                                    const maxWidth = 450;
-                                    if (width > maxWidth) {
-                                        const ratio = maxWidth / width;
-                                        width = maxWidth;
-                                        height = height * ratio;
-                                    }
-                                    runs.push(new ImageRun({ data: imageData, transformation: { width, height } }));
-                                } else {
-                                    runs.push(new TextRun({ text: '[图片加载失败]' }));
+                            let cachedImage = imageCache && imageCache.has(fileId) ? imageCache.get(fileId) : undefined;
+                            if (cachedImage === undefined) {
+                                cachedImage = await fetchAndDecodeExportImage(fileId);
+                                if (imageCache) {
+                                    imageCache.set(fileId, cachedImage);
                                 }
+                            }
+                            if (cachedImage && cachedImage.data && cachedImage.size) {
+                                let { width, height } = cachedImage.size;
+                                const maxWidth = 450;
+                                if (width > maxWidth) {
+                                    const ratio = maxWidth / width;
+                                    width = maxWidth;
+                                    height = height * ratio;
+                                }
+                                runs.push(new ImageRun({ data: cachedImage.data, transformation: { width, height } }));
                             } else {
                                 runs.push(new TextRun({ text: '[图片加载失败]' }));
                             }
@@ -13990,26 +14291,10 @@
                         let mediaUrl = null;
                         if (block.data.type === 'AUDIO' && block.data.data && block.data.data.quote_id) {
                             const fileId = block.data.data.quote_id;
-                            const cacheKey = `audio_url_${fileId}`;
-                            mediaUrl = sessionStorage.getItem(cacheKey);
-                            if (!mediaUrl) {
-                                mediaUrl = await getAudioUrl(fileId);
-                                if (mediaUrl) sessionStorage.setItem(cacheKey, mediaUrl);
-                            }
+                            mediaUrl = await resolveExportAudioUrl(fileId, mediaCache);
                         } else if (block.data.type === 'VIDEO' && block.data.data && block.data.data.video_id) {
                             const videoId = block.data.data.video_id;
-                            const cacheKey = `video_urls_${videoId}`;
-                            let urls = null;
-                            try {
-                                urls = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-                            } catch (err) {
-                                urls = null;
-                            }
-                            if (!urls) {
-                                urls = await getVideoUrl(videoId);
-                                if (urls && urls.videoUrl) sessionStorage.setItem(cacheKey, JSON.stringify(urls));
-                            }
-                            mediaUrl = urls && urls.videoUrl ? urls.videoUrl : null;
+                            mediaUrl = await resolveExportVideoUrl(videoId, mediaCache);
                         }
                         if (!mediaUrl) {
                             const fallbackSrc = block.data.src || block.data.url || (block.data.data && (block.data.data.src || block.data.data.url));
