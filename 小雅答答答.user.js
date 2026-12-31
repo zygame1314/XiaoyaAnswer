@@ -198,14 +198,31 @@
         },
         _setupUIMonitor: function () {
             const modalSignature = this._decode('5qGI5rWL5Yiw5q2j5Zyo5L2/55So5by655S15bel5YW3');
+            const isMatchingModal = (el) => (
+                el &&
+                el.nodeType === Node.ELEMENT_NODE &&
+                typeof el.matches === 'function' &&
+                el.matches('div[style*="z-index"]')
+            );
+            const inspectCandidate = (el) => {
+                if (!isMatchingModal(el)) return false;
+                const text = el.textContent;
+                if (text && text.includes(modalSignature)) {
+                    console.warn('[运行时] 检测到并移除了侵入式 UI 弹窗。');
+                    el.remove();
+                    return true;
+                }
+                return false;
+            };
             const observer = new MutationObserver((mutations) => {
                 for (const mutation of mutations) {
                     for (const node of mutation.addedNodes) {
-                        if (node.nodeType === Node.ELEMENT_NODE && node.textContent.includes(modalSignature)) {
-                            const modalRoot = node.closest('div[style*="z-index"]');
-                            if (modalRoot) {
-                                console.warn('[运行时] 检测到并移除了侵入式 UI 弹窗。');
-                                modalRoot.remove();
+                        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+                        if (node.getAttribute('data-xiaoya-ui') === 'true') continue;
+                        if (inspectCandidate(node)) continue;
+                        if (node.children && node.children.length > 0) {
+                            for (const child of node.children) {
+                                if (inspectCandidate(child)) break;
                             }
                         }
                     }
@@ -213,7 +230,7 @@
             });
             const startObserver = () => {
                 if (document.body) {
-                    observer.observe(document.body, { childList: true, subtree: true });
+                    observer.observe(document.body, { childList: true, subtree: false });
                 } else {
                     setTimeout(startObserver, 50);
                 }
@@ -793,6 +810,7 @@
                 transform: translateX(-50%) translateY(20px);
                 font-family: Microsoft YaHei;
             `;
+            this.container.setAttribute('data-xiaoya-ui', 'true');
             document.body.appendChild(this.container);
             requestAnimationFrame(() => {
                 this.container.style.opacity = '1';
@@ -1801,6 +1819,7 @@
         panel.appendChild(body);
         container.appendChild(mainBall);
         container.appendChild(panel);
+        container.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(container);
         ContributionProgressUI.init(container);
 
@@ -2177,6 +2196,8 @@
         const progressText = document.createElement('div');
         progressText.className = 'answer-progress-text';
         progressContainer.appendChild(progressBar);
+        progressContainer.setAttribute('data-xiaoya-ui', 'true');
+        progressText.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(progressContainer);
         document.body.appendChild(progressText);
         return {
@@ -2675,6 +2696,7 @@
                 opacity: 0;
                 transition: opacity 0.3s ease;
             `;
+            container.setAttribute('data-xiaoya-ui', 'true');
             document.body.appendChild(container);
             container.offsetHeight;
             container.style.opacity = '1';
@@ -3197,6 +3219,7 @@
         modalContainer.appendChild(inputContainer);
         modalContainer.appendChild(confirmButton);
         modalOverlay.appendChild(modalContainer);
+        modalOverlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(modalOverlay);
         requestAnimationFrame(() => {
             modalOverlay.style.opacity = '1';
@@ -3565,6 +3588,7 @@
         modal.appendChild(title);
         modal.appendChild(contentArea);
         overlay.appendChild(modal);
+        overlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(overlay);
         requestAnimationFrame(() => {
             overlay.style.opacity = '1';
@@ -6185,6 +6209,7 @@
         modalContent.appendChild(closeButton);
         modalContent.appendChild(tutorialContent);
         modalOverlay.appendChild(modalContent);
+        modalOverlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(modalOverlay);
         setTimeout(() => {
             modalOverlay.style.opacity = '1';
@@ -8564,6 +8589,7 @@
         buttonContainer.appendChild(submitButton);
         modal.appendChild(buttonContainer);
         overlay.appendChild(modal);
+        overlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(overlay);
         requestAnimationFrame(() => {
             overlay.style.opacity = '1';
@@ -12516,6 +12542,8 @@
             showNotification(`夸克搜题成功！找到 ${results.length} 个相关结果。`, { type: 'success', duration: 2000 });
         }
         document.addEventListener('keydown', handleEscapeKey);
+        overlay.setAttribute('data-xiaoya-ui', 'true');
+        modalContainer.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(overlay);
         document.body.appendChild(modalContainer);
         function updateCurrentQuestionHighlight() {
@@ -14648,10 +14676,15 @@
         }, 500);
     }
     function detectPageChange() {
-        let lastUrl = location.href;
-        const observer = new MutationObserver(async () => {
-            if (location.href !== lastUrl) {
-                lastUrl = location.href;
+        const pageWindow = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
+        const pageHistory = pageWindow && pageWindow.history ? pageWindow.history : window.history;
+        const getCurrentUrl = () => (pageWindow && pageWindow.location ? pageWindow.location.href : location.href);
+        let lastUrl = getCurrentUrl();
+
+        const handleUrlChange = () => {
+            const currentUrl = getCurrentUrl();
+            if (currentUrl !== lastUrl) {
+                lastUrl = currentUrl;
                 isProcessing = false;
                 if (debounceTimer) {
                     clearTimeout(debounceTimer);
@@ -14664,11 +14697,61 @@
                     backgroundTaskManager.schedule();
                 }
             }
-        });
-        observer.observe(document, {
-            subtree: true,
-            childList: true
-        });
+        };
+
+        const makeNative = (func, name) => {
+            try {
+                Object.defineProperty(func, 'toString', {
+                    value: () => `function ${name}() { [native code] }`,
+                    configurable: true,
+                    writable: true
+                });
+            } catch (e) {
+                console.warn(`[运行时] 无法伪装 ${name}:`, e);
+            }
+        };
+
+        const historyHookSymbol = Symbol.for('__xiaoya_history_hooked__');
+        if (pageHistory && !pageHistory[historyHookSymbol]) {
+            ['pushState', 'replaceState'].forEach((methodName) => {
+                const nativeMethod = pageHistory[methodName];
+                if (typeof nativeMethod !== 'function') return;
+                const wrappedMethod = function (...args) {
+                    const result = nativeMethod.apply(this, args);
+                    handleUrlChange();
+                    return result;
+                };
+                makeNative(wrappedMethod, methodName);
+                try {
+                    pageHistory[methodName] = wrappedMethod;
+                } catch (e) {
+                    console.warn(`[运行时] 无法拦截 history.${methodName}:`, e);
+                }
+            });
+            try {
+                Object.defineProperty(pageHistory, historyHookSymbol, {
+                    value: true,
+                    configurable: true
+                });
+            } catch (e) {
+                pageHistory[historyHookSymbol] = true;
+            }
+        }
+
+        const listenerHookSymbol = Symbol.for('__xiaoya_url_listeners_hooked__');
+        if (pageWindow && typeof pageWindow.addEventListener === 'function' && !pageWindow[listenerHookSymbol]) {
+            pageWindow.addEventListener('popstate', handleUrlChange);
+            pageWindow.addEventListener('hashchange', handleUrlChange);
+            try {
+                Object.defineProperty(pageWindow, listenerHookSymbol, {
+                    value: true,
+                    configurable: true
+                });
+            } catch (e) {
+                pageWindow[listenerHookSymbol] = true;
+            }
+        }
+
         checkAndExecuteAuto();
         if (autoContributeEnabled) {
             backgroundTaskManager.schedule();
@@ -15649,6 +15732,7 @@
                 btnRow.append(cancelBtn, confirmBtn);
                 inputModal.append(nameInput, btnRow);
                 inputOverlay.appendChild(inputModal);
+                inputOverlay.setAttribute('data-xiaoya-ui', 'true');
                 document.body.appendChild(inputOverlay);
                 requestAnimationFrame(() => {
                     inputOverlay.style.opacity = '1';
@@ -15813,6 +15897,7 @@
                 footer.append(leftActions, btnGroup);
                 modal.append(header, listContainer, footer);
                 overlay.appendChild(modal);
+                overlay.setAttribute('data-xiaoya-ui', 'true');
                 document.body.appendChild(overlay);
                 requestAnimationFrame(() => {
                     overlay.style.opacity = '1';
@@ -18683,6 +18768,7 @@
         modal.appendChild(form);
         modal.appendChild(buttonContainer);
         overlay.appendChild(modal);
+        overlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(overlay);
         requestAnimationFrame(() => {
             overlay.style.opacity = '1';
@@ -19388,6 +19474,7 @@
         importModal.appendChild(textarea);
         importModal.appendChild(buttons);
         importOverlay.appendChild(importModal);
+        importOverlay.setAttribute('data-xiaoya-ui', 'true');
         document.body.appendChild(importOverlay);
         const closeImportModal = () => document.body.removeChild(importOverlay);
         cancelBtn.onclick = closeImportModal;
@@ -19756,6 +19843,7 @@
                     <p id="quark-status-text">正在获取二维码...</p>
                 `;
                 modalOverlay.appendChild(modalContent);
+                modalOverlay.setAttribute('data-xiaoya-ui', 'true');
                 document.body.appendChild(modalOverlay);
                 let pollingInterval = null;
                 const closeModal = () => {
@@ -19927,6 +20015,7 @@
                     <div class="captcha-footer">若长时间未加载，请刷新页面后重试。</div>
                 `;
                 modalOverlay.appendChild(modalContent);
+                modalOverlay.setAttribute('data-xiaoya-ui', 'true');
                 document.body.appendChild(modalOverlay);
                 modalOverlay.onclick = (e) => {
                     if (e.target === modalOverlay) {
